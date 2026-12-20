@@ -188,6 +188,10 @@ if args.contains("--self-test") {
     check(a.pinKey == "claude:aaa-1" && c.pinKey == "shell:/tmp/c", "pin keys")
     let f = [100, 100, 700, 500]
     let inside: ([Int]) -> Bool = { $0[2] <= 1000 && $0[3] <= 800 }
+    check(Placement.occupiedFrames(["ttys001": f], excluding: "ttys001").isEmpty,
+          "a restored window does not displace itself")
+    check(Placement.occupiedFrames(["ttys001": f, "ttys002": f], excluding: "ttys001") == [f],
+          "a different window at the same position is still occupied")
     check(Placement.freeFrame(f, occupied: [], fits: inside) == f, "a free saved frame is used as it is")
     check(Placement.freeFrame(f, occupied: [f], fits: inside) == [124, 124, 724, 524], "an occupied frame is shifted")
     check(Placement.freeFrame(f, occupied: [f, [124, 124, 724, 524]], fits: inside) == [148, 148, 748, 548], "and shifted again past the next window")

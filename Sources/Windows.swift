@@ -72,6 +72,8 @@ func setWindowBounds(tty: String, bounds: [Int]) {
                 try
                     if (count of tabs of w) is 1 and (tty of tab 1 of w) is "/dev/\(tty)" then
                         set bounds of w to {\(bounds.map(String.init).joined(separator: ", "))}
+                        -- Terminal may clamp the origin while resizing on another display.
+                        if (position of w) is not {\(bounds[0]), \(bounds[1])} then set position of w to {\(bounds[0]), \(bounds[1])}
                     end if
                 end try
             end repeat
@@ -107,9 +109,6 @@ func isFullyOnScreen(_ bounds: [Int]) -> Bool {
 /// Moves a reopened window to its old frame once the new tab has reported which tty it got.
 /// A tab that joined an existing window (Terminal set to open in tabs) is left where it is.
 enum Placement {
-    /// Frames promised to windows that are still opening. Main thread only.
-    private static var pending: [UUID: (frame: [Int], at: Date)] = [:]
-
     /// The saved frame, or the nearest free one 24 points down and right when a window already
     /// sits exactly there (tabs saved from one window share a frame). nil when no free spot is
     /// left on the screen: Terminal then places the window itself.
@@ -125,15 +124,11 @@ enum Placement {
         return frame
     }
 
-    static func place(reportFile: URL, saved: [Int]) {
-        let now = Date()
-        pending = pending.filter { now.timeIntervalSince($0.value.at) < 20 }
-        // Where windows really are now, plus where windows still opening are headed.
-        let existing = (try? windowBounds()).map { Set($0.values) } ?? []
-        guard let bounds = freeFrame(saved, occupied: existing.union(pending.values.map(\.frame))) else { return }
-        let token = UUID()
-        pending[token] = (bounds, now)
+    static func occupiedFrames(_ windows: [String: [Int]], excluding tty: String) -> Set<[Int]> {
+        Set(windows.compactMap { $0.key == tty ? nil : $0.value })
+    }
 
+    static func place(reportFile: URL, saved: [Int]) {
         var tries = 0
         let timer = Timer(timeInterval: 0.3, repeats: true) { timer in
             tries += 1
@@ -142,16 +137,17 @@ enum Placement {
                 if isValidTty(tty) {
                     timer.invalidate()
                     try? FileManager.default.removeItem(at: reportFile)
+                    // Terminal sometimes opens the new window at exactly the desired
+                    // position. Identify it first, then check and move synchronously
+                    // on the main run loop so subsequent restores see the new frame.
+                    guard let windows = try? windowBounds(),
+                          let bounds = freeFrame(saved, occupied: occupiedFrames(windows, excluding: tty)),
+                          windows[tty] != bounds else { return }
                     setWindowBounds(tty: tty, bounds: bounds)
-                    // From here the window's real position speaks for itself.
-                    pending[token] = nil
                     return
                 }
             }
-            if tries >= 40 {
-                timer.invalidate()
-                pending[token] = nil
-            }
+            if tries >= 40 { timer.invalidate() }
         }
         RunLoop.main.add(timer, forMode: .common)
     }
