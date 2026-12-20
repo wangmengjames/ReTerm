@@ -47,8 +47,8 @@ enum GeminiWeb {
         }
     }
 
-    /// Resolve the short local dates rendered on the English usage page, including
-    /// the turn of a day or year. An unrecognised format gets no inferred reset.
+    /// Chinese resets arrive in the same local format as English. Resolve
+    /// day and year rollover here, without guessing an unrecognised reset.
     static func resetTime(_ text: String, from now: Date) -> Date? {
         let calendar = Calendar(identifier: .gregorian)
         let f = DateFormatter()
@@ -57,12 +57,15 @@ enum GeminiWeb {
         let clean = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let weekly = clean.hasPrefix("resets on ")
         guard weekly || clean.hasPrefix("resets at ") else { return nil }
-        for format in weekly ? ["d MMM 'at' h:mm a", "MMM d 'at' h:mm a", "d MMM 'at' HH:mm"] : ["h:mm a", "HH:mm"] {
+        let clocks = ["h:mm a", "HH:mm"]
+        let days = ["d MMM", "MMM d", "d MMM yyyy", "MMM d, yyyy", "MMM d yyyy", "d MMM, yyyy"]
+        let formats = weekly ? days.flatMap { day in clocks.map { day + " 'at' " + $0 } } : clocks
+        for format in formats {
             f.dateFormat = format
             f.defaultDate = calendar.startOfDay(for: now)
             guard var time = f.date(from: String(clean.dropFirst(10))) else { continue }
             if time <= now {
-                guard let next = calendar.date(byAdding: weekly ? .year : .day, value: 1, to: time) else { continue }
+                guard !format.contains("yyyy"), let next = calendar.date(byAdding: weekly ? .year : .day, value: 1, to: time) else { continue }
                 time = next
             }
             if time.timeIntervalSince(now) <= (weekly ? 169 : 6) * 3600 { return time }
@@ -73,6 +76,8 @@ enum GeminiWeb {
     static func read(now: Date = Date()) -> UsageReading? {
         guard let data = try? Data(contentsOf: snapshot), data.count < 4096,
               let value = try? JSONDecoder().decode(UsageReading.self, from: data),
+              (1...2).contains(value.windows.count),
+              Set(value.windows.map(\.label)).count == value.windows.count,
               value.windows.allSatisfy({ (0...100).contains($0.remaining) && ["5h", "7d"].contains($0.label) }) else { return nil }
         return value.current(at: now)
     }

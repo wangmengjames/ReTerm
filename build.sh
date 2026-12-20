@@ -23,7 +23,21 @@ for arch in arm64 x86_64; do
 done
 lipo -create -output "$BIN" build/ReTerm-arm64 build/ReTerm-x86_64
 rm -f build/ReTerm-arm64 build/ReTerm-x86_64
-codesign --force --sign - "$APP"
+# Set both variables to create a notarized Developer ID build. Never silently fall back.
+if [[ -n "${RETERM_SIGN_IDENTITY:-}" || -n "${RETERM_NOTARY_PROFILE:-}" ]]; then
+    : "${RETERM_SIGN_IDENTITY:?Provide a Developer ID Application identity}"
+    : "${RETERM_NOTARY_PROFILE:?Provide a notarytool keychain profile}"
+    codesign --force --timestamp --options runtime --sign "$RETERM_SIGN_IDENTITY" \
+        --entitlements Resources/ReTerm.entitlements "$APP"
+    ditto -c -k --keepParent "$APP" build/notarize.zip
+    xcrun notarytool submit build/notarize.zip --keychain-profile "$RETERM_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$APP"
+    xcrun stapler validate "$APP"
+else
+    codesign --force --sign - "$APP"
+    echo "Ad-hoc signature only (not notarized)."
+fi
+codesign --verify --deep --strict "$APP"
 echo "Built $APP"
 
 case "${1:-}" in

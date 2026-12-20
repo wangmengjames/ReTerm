@@ -42,7 +42,10 @@ final class ManageWindowController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     private func shownTitle(_ entry: Entry) -> String {
-        displayTitle(entry.title, cwd: entry.cwd, hidden: hideTitles())
+        let title = displayTitle(entry.title, cwd: entry.cwd, hidden: hideTitles())
+        guard entry.kind == "agy" else { return title }
+        let action = entry.sessionId == nil ? L("New session", "新会话") : L("Resume by ID", "按编号恢复")
+        return "Antigravity · \(action) · \(title)"
     }
 
     func languageChanged() {
@@ -112,7 +115,6 @@ final class ManageWindowController: NSObject, NSTableViewDataSource, NSTableView
 
     private func applyLanguage() {
         window?.title = L("ReTerm: Search & Manage", "ReTerm：搜索与管理")
-        search.placeholderString = L("Search by title or folder", "按标题或文件夹搜索")
         reopenButton.title = L("Reopen", "重新打开")
         deleteButton.title = L("Delete", "删除")
         hint.stringValue = L("Double-click a row to reopen it.", "双击一行即可重新打开。")
@@ -134,6 +136,12 @@ final class ManageWindowController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     private func applyFilter() {
+        let hidden = hideTitles()
+        table.tableColumns.first { $0.identifier.rawValue == "folder" }?.isHidden = hidden
+        search.isEnabled = !hidden
+        if hidden { search.stringValue = "" }
+        search.placeholderString = hidden ? L("Search is off while titles are hidden", "隐藏会话标题时暂停搜索")
+                                          : L("Search by title or folder", "按标题或文件夹搜索")
         let query = search.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
         rows = query.isEmpty ? all : all.filter {
             shownTitle($0.entry).lowercased().contains(query) || $0.entry.cwd.lowercased().contains(query)
@@ -173,7 +181,7 @@ final class ManageWindowController: NSObject, NSTableViewDataSource, NSTableView
         let text: String
         switch column {
         case "title": text = shownTitle(item.entry)
-        case "folder": text = item.entry.shortPath
+        case "folder": text = hideTitles() ? "" : item.entry.shortPath
         default:
             if item.pinned {
                 text = L("Pinned", "已置顶")
@@ -210,14 +218,11 @@ final class ManageWindowController: NSObject, NSTableViewDataSource, NSTableView
     @objc private func reopenSelected() { reopenRows(selection) }
 
     private func reopenRows(_ picked: [Row]) {
-        for (index, row) in picked.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.4) {
-                if reopen(row.entry), !row.pinned { History.markReopened(entry: row.entry.id) }
-                if index == picked.count - 1 {
-                    self.reload()
-                    self.onChange()
-                }
-            }
+        let history = Set(picked.filter { !$0.pinned }.map { $0.entry.id })
+        Recovery.open(picked.map(\.entry), historyIDs: history) { report in
+            self.reload()
+            self.onChange()
+            report.presentIssues()
         }
     }
 
@@ -234,7 +239,19 @@ final class ManageWindowController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     @objc private func deleteSelected() {
-        for row in selection {
+        let picked = selection
+        guard !picked.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = picked.count == 1
+            ? L("Remove this item from ReTerm?", "从 ReTerm 移除这条记录？")
+            : L("Remove \(picked.count) items from ReTerm?", "从 ReTerm 移除选中的 \(picked.count) 条记录？")
+        alert.informativeText = L("This removes the selected history entries or pins. Your files and conversations are kept. This cannot be undone.",
+                                  "只移除选中的历史记录或置顶项，保留文件和对话。此操作无法撤销。")
+        alert.addButton(withTitle: L("Cancel", "取消"))
+        alert.addButton(withTitle: L("Remove", "移除")).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        for row in picked {
             if row.pinned {
                 Pins.toggle(row.entry)
             } else {

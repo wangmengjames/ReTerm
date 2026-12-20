@@ -14,12 +14,12 @@ enum PanelAction {
     case reopenLast
     case manage
     case saveAndClose
-    case updateClaude
+    case updateTool(CommandLineTool)
+    case focusTab(String)
     case saveOnly
     case installUpdate
     case checkForUpdates
-    case setupGeminiWeb
-    case connectCursor
+    case manageUsage
     case toggleLaunchAtLogin
     case toggleHideTitles
     case toggleAutoRecord
@@ -29,21 +29,39 @@ enum PanelAction {
 }
 
 final class PanelModel: ObservableObject {
-    let usage = UsageMonitor()
+    let usage: UsageMonitor
+
+    init(usage: UsageMonitor = UsageMonitor()) { self.usage = usage }
     static let hideTitlesKey = "hideSessionTitles"
 
     @Published var live: [LiveSession] = []
+    @Published var toolTabs: [Entry] = []
     @Published var history: [Snapshot] = []
     @Published var pins: [Entry] = []
     @Published var openTabs = 0
-    /// True while `claude update` runs between closing the windows and reopening them.
-    @Published var updatingClaude = false
+    @Published var restoring = Set<UUID>()
+    @Published var dismissedWelcome = UserDefaults.standard.bool(forKey: "welcomeDismissed")
+    @Published var tryingExample = false
+    @Published var demoRestored = false
+    @Published var showRecent = false
+    @Published var snapshotSaved = false
+    var shortcutActive = true
+
+    func dismissWelcome() {
+        dismissedWelcome = true
+        UserDefaults.standard.set(true, forKey: "welcomeDismissed")
+    }
+
+    var lastClosedID: UUID? {
+        history.lazy.filter { $0.closed }.compactMap { $0.entries.first { !$0.reopened } }.first?.id
+    }
+
+    @Published var updatingTool: CommandLineTool?
     @Published var update: Updater.Release?
     @Published var hideTitles = UserDefaults.standard.bool(forKey: PanelModel.hideTitlesKey)
     @Published var autoRecord = Tracker.enabled
     @Published var launchAtLogin = false
     @Published var language = Lang.setting
-    @Published var showEarlier = false
     @Published var loaded = false
     @Published var now = Date()
     /// Draws without a scroll view, for --render-panel.
@@ -69,11 +87,12 @@ final class PanelModel: ObservableObject {
         let includeTitles = !hideTitles
         queue.async { [weak self] in
             let live = scanLiveSessions(includeTitles: includeTitles)
-            let tabs = detectTerminalTabs(includeTopics: false, codexSessions: false).count
+            let tabs = detectTerminalTabs(includeTopics: false, codexSessions: false)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.live = live
-                self.openTabs = tabs
+                self.openTabs = tabs.count
+                self.toolTabs = tabs.filter { $0.kind == "codex" || $0.kind == "agy" }
                 self.loaded = true
                 self.scanning = false
                 if self.rescan {
@@ -143,19 +162,26 @@ struct PanelView: View {
             } else {
                 FittingScroll(maxHeight: 480) { content }
             }
-            Divider()
-            footer
+            if model.openTabs > 0 && !model.tryingExample {
+                Divider()
+                footer
+            }
         }
         .frame(width: 400)
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.uturn.backward.square")
-                .foregroundColor(.secondary)
+            if let logo = Bundle.main.image(forResource: "AppIcon") {
+                Image(nsImage: logo).resizable().frame(width: 23, height: 23)
+            } else {
+                Image(systemName: "arrow.uturn.backward.square").foregroundColor(.accentColor)
+            }
             Text("ReTerm").font(.headline)
             Spacer()
-            if let update = model.update {
+            if let tool = model.updatingTool {
+                Text(L("Checking \(tool.name)…", "正在处理 \(tool.name)…")).font(.caption)
+            } else if let update = model.update {
                 Button(L("Update to \(update.version)", "更新到 \(update.version)")) { model.handle(.installUpdate) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -177,16 +203,20 @@ struct PanelView: View {
 
     private var settingsMenu: some View {
         Menu {
-            Button(L("Save Snapshot Only", "只保存快照（不关闭）")) { model.handle(.saveOnly) }
-                .disabled(model.openTabs == 0)
-            Button(L("Reopen Last Closed  \(HotKey.display)", "重新打开上一个关闭的  \(HotKey.display)")) { model.handle(.reopenLast) }
-            Button(L("Search & Manage…", "搜索与管理…")) { model.handle(.manage) }
+            Button(L("AI Usage & Menu Bar…", "AI 用量与菜单栏…")) { model.handle(.manageUsage) }
+            Button(L("Try the Example", "试用示例")) {
+                model.demoRestored = false
+                model.tryingExample = true
+            }
+            if model.lastClosedID != nil {
+                Button(L("Reopen Last Closed", "恢复最近关闭的会话") + (model.shortcutActive ? "    " + HotKey.display : "")) {
+                    model.handle(.reopenLast)
+                }
+            }
             Divider()
-            UsageSettings(monitor: model.usage, connect: { model.handle(.connectCursor) },
-                          setupWeb: { model.handle(.setupGeminiWeb) })
             Toggle(L("Remember Sessions I Close Myself", "自动记住我自己关掉的会话"),
                    isOn: Binding(get: { model.autoRecord }, set: { _ in model.handle(.toggleAutoRecord) }))
-            Toggle(L("Hide Session Titles", "隐藏会话标题"),
+            Toggle(L("Hide Titles & Paths", "隐藏会话标题和路径"),
                    isOn: Binding(get: { model.hideTitles }, set: { _ in model.handle(.toggleHideTitles) }))
             Toggle(L("Launch at Login", "登录时启动"),
                    isOn: Binding(get: { model.launchAtLogin }, set: { _ in model.handle(.toggleLaunchAtLogin) }))
@@ -197,10 +227,15 @@ struct PanelView: View {
                 Text("中文").tag(AppLanguage.chinese)
             }
             Divider()
-            Button(L("Clear History", "清空历史")) { model.handle(.clearHistory) }
-                .disabled(model.history.isEmpty)
-            Divider()
-            Button(L("Check for Updates…", "检查更新…")) { model.handle(.checkForUpdates) }
+            Menu(L("Update CLI Tools", "更新命令行工具")) {
+                ForEach(CommandLineTool.allCases, id: \.self) { tool in
+                    Button(tool.name + "…") { model.handle(.updateTool(tool)) }
+                }
+            }.disabled(model.updatingTool != nil)
+            if !model.history.isEmpty {
+                Button(L("Clear History…", "清空历史…")) { model.handle(.clearHistory) }
+            }
+            Button(L("Check for ReTerm Updates…", "检查 ReTerm 更新…")) { model.handle(.checkForUpdates) }
             Text("ReTerm \(Updater.currentVersion)")
             Button(L("Quit ReTerm", "退出 ReTerm")) { model.handle(.quit) }
         } label: {
@@ -213,106 +248,199 @@ struct PanelView: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            UsageSection(monitor: model.usage)
-            SectionTitle(text: model.live.isEmpty ? L("Running", "正在运行")
-                         : L("Running (\(model.live.count))", "正在运行（\(model.live.count)）"))
-            if !model.loaded {
-                Muted(text: L("Looking for Claude Code sessions…", "正在查找 Claude Code 会话…"))
-            } else if model.live.isEmpty {
-                Muted(text: L("No Claude Code sessions running", "没有正在运行的 Claude Code 会话"))
-            }
-            ForEach(model.live, id: \.sessionId) { session in
-                LiveRow(session: session, model: model)
-            }
-
-            Divider().padding(.vertical, 6).padding(.horizontal, 6)
-
-            if !model.pins.isEmpty {
-                SectionTitle(text: L("Pinned (\(model.pins.count))", "已置顶（\(model.pins.count)）"))
-                ForEach(model.pins, id: \.id) { entry in
-                    HistoryRow(entry: entry, snapshot: nil, model: model)
-                }
-                Divider().padding(.vertical, 6).padding(.horizontal, 6)
-            }
-
-            if !model.history.isEmpty {
-                ForEach(model.recent, id: \.id) { snapshot in
-                    SnapshotSection(snapshot: snapshot, model: model)
-                }
-                if !model.earlier.isEmpty {
-                    earlierToggle
-                    if model.showEarlier {
-                        ForEach(model.earlier, id: \.id) { snapshot in
-                            SnapshotSection(snapshot: snapshot, model: model)
-                        }
-                    }
-                }
-            } else {
-                SectionTitle(text: L("Finished & Closed", "已完成和已关闭"))
-                Muted(text: L("Sessions you finish or close show up here, ready to reopen.",
-                              "完成或关闭的会话会出现在这里，随时可以重新打开。"))
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-    }
-
-    private var earlierToggle: some View {
-        Button {
-            model.showEarlier.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: model.showEarlier ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                Text(L("Earlier (\(model.earlier.count))", "更早（\(model.earlier.count)）"))
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundColor(.secondary)
+        PanelContent(model: model, usage: model.usage)
             .padding(.horizontal, 8)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+            .padding(.vertical, 8)
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button(L("Save & Close All Terminal Windows (\(model.openTabs))…",
-                         "保存并关闭所有 Terminal 窗口（\(model.openTabs)）…")) {
-                    model.handle(.saveAndClose)
+        HStack(spacing: 12) {
+            Text(L("\(model.openTabs) Terminal tab\(model.openTabs == 1 ? "" : "s")",
+                   "\(model.openTabs) 个 Terminal 标签页"))
+                .foregroundColor(.secondary)
+            Spacer(minLength: 2)
+            Button(model.snapshotSaved ? L("Saved ✓", "已保存 ✓") : L("Save Snapshot", "保存快照")) { model.handle(.saveOnly) }
+                .buttonStyle(.plain).foregroundColor(.accentColor)
+                .disabled(model.snapshotSaved)
+                .help(L("Save without closing any tabs", "只记录当前标签页，不会中断任务"))
+            ActionChip(title: L("Save & Close…", "保存并关闭…")) { model.handle(.saveAndClose) }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
+private struct PanelContent: View {
+    @ObservedObject var model: PanelModel
+    @ObservedObject var usage: UsageMonitor
+    var empty: Bool { model.live.isEmpty && model.toolTabs.isEmpty && model.history.isEmpty && model.pins.isEmpty }
+
+    var body: some View {
+        let waiting = model.live.filter { $0.status == .waiting }
+        let other = model.live.filter { $0.status != .waiting }
+        VStack(alignment: .leading, spacing: 4) {
+            if model.tryingExample {
+                example
+            } else if !model.loaded {
+                Muted(text: L("Looking for sessions…", "正在查找会话…"))
+            } else if empty && model.openTabs == 0 && usage.enabled.isEmpty && !model.dismissedWelcome {
+                welcome
+            } else {
+                if !waiting.isEmpty {
+                    SectionTitle(text: L("Claude Code · Needs attention", "Claude Code · 待处理"))
+                    ForEach(waiting, id: \.sessionId) { LiveRow(session: $0, model: model) }
                 }
-                .disabled(model.openTabs == 0 || model.updatingClaude)
-                .help(L("Record every Terminal tab, then close them all. Each one can be reopened from this panel.",
-                        "记录所有 Terminal 标签页后全部关闭，之后每一个都能在这个面板里重新打开。"))
-                Spacer()
-                if model.isSnapshot {
-                    Text(L("Quit", "退出")).foregroundColor(.accentColor)
-                } else {
-                    Button(L("Quit", "退出")) { model.handle(.quit) }
-                        .buttonStyle(.borderless)
+                if !model.history.isEmpty {
+                    if !waiting.isEmpty { rule }
+                    recent
                 }
-            }
-            HStack(spacing: 6) {
-                Button(model.openTabs == 0 ? L("Update Claude Code…", "更新 Claude Code…")
-                       : L("Close All, Update Claude Code & Reopen…", "全部关闭、更新 Claude Code 再重新打开…")) {
-                    model.handle(.updateClaude)
+                if !model.pins.isEmpty {
+                    if !model.history.isEmpty || !waiting.isEmpty { rule }
+                    SectionTitle(text: L("Pinned", "已置顶"))
+                    ForEach(model.pins, id: \.id) { HistoryRow(entry: $0, snapshot: nil, model: model) }
                 }
-                .disabled(model.updatingClaude)
-                .help(L("Save and close every Terminal tab, run “claude update”, then open the same tabs again so each session resumes on the new version.",
-                        "保存并关闭所有 Terminal 标签页，运行“claude update”，再把原来的标签页重新打开，让每个会话在新版本上继续。"))
-                if model.updatingClaude {
-                    if !model.isSnapshot { ProgressView().controlSize(.small).scaleEffect(0.7) }
-                    Text(L("Updating Claude Code…", "正在更新 Claude Code…"))
-                        .font(.caption).foregroundColor(.secondary)
+                if !other.isEmpty || !model.toolTabs.isEmpty {
+                    if !model.history.isEmpty || !waiting.isEmpty || !model.pins.isEmpty { rule }
+                    SectionTitle(text: L("Open sessions", "正在运行"))
+                    ForEach(other, id: \.sessionId) { LiveRow(session: $0, model: model) }
+                    ForEach(model.toolTabs, id: \.tty) { tab in
+                        HStack(spacing: 10) {
+                            Tile(symbol: tab.symbol, tint: .blue)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tab.kind == "agy" ? "Antigravity" : "Codex").fontWeight(.medium)
+                                Text(model.hideTitles ? "Terminal" : tab.shortPath + " · " + tab.tty)
+                                    .font(.caption).lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            ActionChip(title: L("Go to", "前往")) { model.handle(.focusTab(tab.tty)) }
+                        }.padding(.horizontal, 8).padding(.vertical, 5)
+                    }
+                }
+                if !usage.displayed.isEmpty {
+                    if !empty { rule }
+                    UsageSection(monitor: usage, manage: { model.handle(.manageUsage) })
+                } else if empty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(model.openTabs == 0
+                             ? L("No sessions to reopen yet", "还没有可恢复的会话")
+                             : L("Save your current tabs to return later.", "保存当前标签页，稍后就能从这里找回。"))
+                            .font(.headline)
+                        HStack {
+                            ActionChip(title: L("Try Example", "试用示例")) { startDemo() }
+                            ActionChip(title: L("AI Usage & Menu Bar", "AI 用量与菜单栏")) { model.handle(.manageUsage) }
+                        }
+                    }.padding(10)
                 }
             }
         }
-        .controlSize(.small)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rule: some View { Divider().padding(.horizontal, 8).padding(.vertical, 5) }
+
+    private var recent: some View {
+        let group = model.recent
+        let more = group.count > 1 || (group.first?.entries.count ?? 0) > 3 || !model.earlier.isEmpty
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(model.showRecent ? group : Array(group.prefix(1)), id: \.id) { snapshot in
+                SnapshotSection(snapshot: snapshot, model: model, condensed: !model.showRecent)
+            }
+            if model.showRecent {
+                ForEach(model.earlier, id: \.id) { snapshot in
+                    SnapshotSection(snapshot: snapshot, model: model, condensed: false)
+                }
+            }
+            if more {
+                Button { model.showRecent.toggle() } label: {
+                    Label(model.showRecent ? L("Show Less", "收起历史") : L("More History", "更多历史"),
+                          systemImage: model.showRecent ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.medium)).foregroundColor(.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func startDemo() {
+        model.demoRestored = false
+        model.tryingExample = true
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text(L("Pick up where you left off", "把刚关掉的终端找回来"))
+                .font(.system(size: 18, weight: .semibold))
+            Text(L("ReTerm can remember Claude Code sessions you close in Apple’s Terminal. Save Codex, Antigravity and shell tabs to reopen them in their folders.",
+                   "ReTerm 可以记住你在 Mac 自带的 Terminal 里关闭的 Claude Code 会话。手动保存快照，还能找回 Codex、Antigravity 和普通终端的工作目录。"))
+                .foregroundColor(.secondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 9) {
+                ActionChip(title: L("Try Example", "试用示例"), primary: true) { startDemo() }
+                ActionChip(title: L("Connect AI Services", "连接 AI 服务")) { model.handle(.manageUsage) }
+                Button(L("Later", "稍后")) { model.dismissWelcome() }
+                    .font(.callout).foregroundColor(.accentColor).buttonStyle(.plain)
+            }.padding(.top, 5)
+        }.padding(14)
+    }
+
+    // The tutorial is isolated. It never opens Terminal or changes saved entries.
+    private var example: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L("Example · No real tabs will open", "示例 · 不会打开真实窗口"))
+                    .font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                Spacer()
+                Button(L("Exit Example", "退出示例")) { model.tryingExample = false }.buttonStyle(.plain)
+            }
+            HStack {
+                Tile(symbol: "chevron.left.forwardslash.chevron.right", tint: .blue)
+                VStack(alignment: .leading) {
+                    Text(L("Refine homepage navigation", "调整首页导航")).fontWeight(.semibold)
+                    Text(model.demoRestored ? L("Codex · Resumed", "Codex · 已恢复") : L("Codex · Closed 9 min ago", "Codex · 9 分钟前关闭"))
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Spacer()
+                if model.demoRestored {
+                    Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                } else {
+                    ActionChip(title: L("Resume", "恢复对话"), primary: true) { model.demoRestored = true }
+                }
+            }
+            if model.demoRestored {
+                Text(L("Back in ~/Projects/site with the previous conversation. Plain shells reopen in their folder without rerunning commands.",
+                       "回到了 ~/Projects/site，可以接着上次的对话继续。普通终端只重开目录，不会重跑命令。"))
+                    .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                ActionChip(title: L("Done", "完成"), primary: true) {
+                    model.tryingExample = false
+                    model.dismissWelcome()
+                }
+            }
+        }.padding(10)
+    }
+}
+
+private struct Tile: View {
+    let symbol: String
+    let tint: Color
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundColor(tint)
+            .frame(width: 30, height: 30).background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct ActionChip: View {
+    let title: String
+    var primary = false
+    let action: () -> Void
+    @StateObject private var hover = Flag()
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                .foregroundColor(primary ? .white : .primary)
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(primary ? Color.blue.opacity(hover.on ? 0.82 : 1) : Color.primary.opacity(hover.on ? 0.13 : 0.07),
+                            in: RoundedRectangle(cornerRadius: 7))
+        }.buttonStyle(.plain).onHover { hover.on = $0 }
     }
 }
 
@@ -329,37 +457,39 @@ struct LiveRow: View {
     }
 
     private var place: String {
-        ([session.hostLabel, session.hostDetail].compactMap { $0 }.joined(separator: " ")
+        ([session.hostLabel, model.hideTitles ? nil : session.hostDetail].compactMap { $0 }.joined(separator: " ")
             + (shortAge(session.statusSince, now: model.now).map { " · " + $0 } ?? ""))
     }
 
     private var tip: String {
+        if model.hideTitles { return session.hostLabel }
         if case .unavailable(let reason) = session.jump { return reason + "\n" + session.cwd }
         return L("Click to bring its window to the front", "点击跳到它的窗口") + "\n" + session.cwd
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            StatusDot(status: session.status)
+            if session.status == .waiting {
+                Tile(symbol: "hand.raised.fill", tint: .orange)
+            } else {
+                StatusDot(status: session.status).frame(width: 30)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.shown(session.title, cwd: session.cwd))
+                Text(model.shown(session.title, cwd: session.cwd)).fontWeight(.medium)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                (Text(statusText(session))
+                (Text(model.hideTitles && session.status == .waiting ? L("Needs attention", "待处理") : statusText(session))
                     .foregroundColor(session.status == .waiting ? .orange : .secondary)
-                    + Text(" · " + place).foregroundColor(.secondary))
+                    + Text(" · " + (session.status == .waiting ? "" : "Claude Code · ") + place).foregroundColor(.secondary))
                     .font(.caption)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
-            if model.isFinishable(session) {
-                PillButton(symbol: "checkmark.circle", hoverSymbol: "checkmark.circle.fill",
-                           title: L("Done", "完成"), tint: .green,
-                           help: L("Finished: save this session and close its window. Reopen it any time from the list below.",
-                                   "完成：保存这个会话并关闭它的窗口，之后可以在下面的列表里随时重新打开。")) {
-                    model.handle(.finish(session))
-                }
+            if canJump {
+                ActionChip(title: L("Go to", "前往")) { model.handle(.jump(session)) }
+            } else {
+                Image(systemName: "questionmark.circle").foregroundColor(.secondary)
             }
         }
         .padding(.horizontal, 8)
@@ -369,12 +499,21 @@ struct LiveRow: View {
         .onHover { hover.on = $0 }
         .onTapGesture { if canJump { model.handle(.jump(session)) } }
         .help(tip)
+        .contextMenu {
+            if canJump {
+                Button(L("Go to Session", "前往会话")) { model.handle(.jump(session)) }
+            }
+            if model.isFinishable(session) {
+                Button(L("Save & Finish Session…", "保存并结束会话…")) { model.handle(.finish(session)) }
+            }
+        }
     }
 }
 
 struct SnapshotSection: View {
     let snapshot: Snapshot
     @ObservedObject var model: PanelModel
+    let condensed: Bool
 
     var body: some View {
         let remaining = snapshot.entries.filter { !$0.reopened }.count
@@ -382,7 +521,10 @@ struct SnapshotSection: View {
             HStack {
                 SectionTitle(text: model.heading(snapshot))
                 Spacer()
-                if remaining > 1 {
+                if model.shortcutActive && snapshot.entries.contains(where: { $0.id == model.lastClosedID }) {
+                    Text(HotKey.display).font(.caption).foregroundColor(.secondary).padding(.trailing, 8)
+                }
+                if remaining > 1 && (!condensed || snapshot.entries.count <= 3) && !model.isSnapshot {
                     Button(L("Reopen All (\(remaining))", "全部重新打开（\(remaining)）")) {
                         model.handle(.reopenAll(snapshot: snapshot.id))
                     }
@@ -391,7 +533,7 @@ struct SnapshotSection: View {
                     .padding(.trailing, 8)
                 }
             }
-            ForEach(snapshot.entries, id: \.id) { entry in
+            ForEach(condensed ? Array(snapshot.entries.prefix(3)) : snapshot.entries, id: \.id) { entry in
                 HistoryRow(entry: entry, snapshot: snapshot.id, model: model)
             }
         }
@@ -412,22 +554,21 @@ struct HistoryRow: View {
     private var openHelp: String {
         switch entry.kind {
         case "claude": return L("Reopen it in Terminal with the conversation resumed", "在 Terminal 里重新打开，并恢复对话")
-        case "codex": return L("Reopen it in Terminal with the Codex session resumed", "在 Terminal 里重新打开，并恢复 Codex 会话")
+        case "codex": return entry.sessionId == nil ? L("Choose a conversation in Codex", "在 Codex 中选择对话") : L("Resume the Codex session", "恢复 Codex 会话")
+        case "agy": return entry.sessionId == nil ? L("Start Antigravity in this folder", "在此目录新开 Antigravity 会话") : L("Request this conversation and verify it in Antigravity", "请求恢复指定对话，请在 Antigravity 中确认")
         default: return L("Open a shell in this folder", "在这个文件夹里打开一个 shell")
         }
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: snapshot == nil ? "pin.fill" : entry.symbol)
-                .font(.system(size: 11))
-                .foregroundColor(snapshot == nil ? .orange : .secondary)
-                .frame(width: 14)
+            Tile(symbol: snapshot == nil ? "pin.fill" : entry.symbol, tint: snapshot == nil ? .orange : .blue)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.shown(entry.title, cwd: entry.cwd))
+                Text(model.shown(entry.title, cwd: entry.cwd)).fontWeight(.medium)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(entry.shortPath)
+                let source = CommandLineTool(rawValue: entry.kind)?.name ?? "Terminal"
+                Text(model.hideTitles ? source : source + " · " + entry.shortPath)
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
@@ -440,9 +581,14 @@ struct HistoryRow: View {
                     .foregroundColor(.secondary)
                     .help(L("Already reopened", "已经重新打开过"))
             }
-            PillButton(symbol: "arrow.uturn.backward.circle", hoverSymbol: "arrow.uturn.backward.circle.fill",
-                       title: L("Open", "打开"), tint: .accentColor, help: openHelp) {
-                model.handle(open)
+            if model.restoring.contains(entry.id) {
+                Text(L("Opening…", "正在打开…")).font(.caption).foregroundColor(.secondary)
+            } else {
+                let label = entry.kind == "agy" && entry.sessionId == nil ? L("New Session", "新开会话")
+                    : (entry.isSession && entry.sessionId != nil ? L("Resume", "恢复对话") : L("Open", "打开"))
+                ActionChip(title: label,
+                           primary: snapshot != nil && model.lastClosedID == entry.id) { model.handle(open) }
+                    .help(openHelp)
             }
         }
         .opacity(entry.reopened ? 0.6 : 1)
@@ -452,39 +598,11 @@ struct HistoryRow: View {
         .contentShape(Rectangle())
         .onHover { hover.on = $0 }
         .onTapGesture { model.handle(open) }
-        .help(entry.cwd)
+        .help(model.hideTitles ? openHelp : entry.cwd)
     }
 }
 
 // MARK: - Pieces
-
-struct PillButton: View {
-    let symbol: String
-    let hoverSymbol: String
-    let title: String
-    let tint: Color
-    let help: String
-    let action: () -> Void
-    @StateObject private var hover = Flag()
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: hover.on ? hoverSymbol : symbol)
-                Text(title)
-            }
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .foregroundColor(hover.on ? tint : .secondary)
-            .background(Capsule().fill(hover.on ? tint.opacity(0.16) : Color.primary.opacity(0.06)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover.on = $0 }
-        .help(help)
-    }
-}
 
 struct StatusDot: View {
     let status: LiveStatus
@@ -569,46 +687,32 @@ private struct ContentHeight: PreferenceKey {
 /// --render-panel <out.png> [--dark] [--sample]: draws the panel to a PNG, with live data or sample data.
 @MainActor
 func renderPanel(to path: String, dark: Bool, sample: Bool) -> Bool {
-    let model = PanelModel()
+    let defaults = sample ? (UserDefaults(suiteName: "reterm.preview." + UUID().uuidString) ?? .standard) : .standard
+    let model = PanelModel(usage: UsageMonitor(defaults: defaults))
     model.isSnapshot = true
-    model.usage.preview(sample: sample)
     model.loaded = true
     if sample {
-        let now = Date()
-        func s(_ title: String, _ status: LiveStatus, _ host: HostKind, _ label: String, _ detail: String?, _ minutes: Double,
-               waiting: String? = nil, jump: Jump? = nil) -> LiveSession {
-            LiveSession(pid: 1, sessionId: UUID().uuidString, title: title, cwd: "/Users/me/Projects/\(title.prefix(8))",
-                        status: status, waitingFor: waiting, statusSince: now.addingTimeInterval(-minutes * 60),
-                        hostKind: host, hostLabel: label, hostDetail: detail,
-                        jump: jump ?? .terminal(app: "Terminal", tty: "/dev/ttys001"))
+        model.hideTitles = false
+        let flags = CommandLine.arguments
+        if flags.contains("--welcome") || flags.contains("--example") {
+
+            model.dismissedWelcome = false
+            model.tryingExample = flags.contains("--example")
+            model.demoRestored = flags.contains("--restored")
+        } else {
+            model.usage.preview(sample: true)
+            let now = Date()
+            model.live = [LiveSession(pid: 1, sessionId: "example", title: L("Fix the login redirect", "修复登录跳转"),
+                cwd: "~/Projects/portal", status: .waiting, waitingFor: "permission prompt",
+                statusSince: now.addingTimeInterval(-130), hostKind: .terminal, hostLabel: "Terminal",
+                hostDetail: nil, jump: .terminal(app: "Terminal", tty: "/dev/ttys003"))]
+            model.history = [Snapshot(date: now.addingTimeInterval(-550), closed: true,
+                entries: [Entry(kind: "codex", cwd: "~/Projects/site", tty: "", sessionId: "example-id",
+                                reopened: flags.contains("--restored"), topic: L("Refine homepage navigation", "调整首页导航"))])]
+            model.openTabs = 3
         }
-        model.live = [
-            s("Fix the login redirect bug", .waiting, .terminal, "Terminal", "ttys003", 4, waiting: "permission prompt"),
-            s("A very long session title that goes on and on to check how truncation looks in the panel", .idle,
-              .terminal, "Terminal", "ttys001", 12),
-            s("周报整理", .idle, .desktop, "Claude App", nil, 2, jump: .url(url: "claude://", fallback: nil)),
-            s("Refactor the parser", .busy, .editor, "VS Code", "parser", 1,
-              jump: .editor(appPath: "/Applications/Visual Studio Code.app", cli: "code", folder: "/x")),
-            s("Running tests", .shell, .terminal, "Terminal", "ttys004", 0.2),
-            s("New session", .fresh, .tmux, "tmux", nil, 0, jump: .unavailable(reason: "tmux")),
-        ]
-        var finished = Snapshot(closed: true, entries: [], finished: true)
-        finished.entries = [
-            Entry(kind: "claude", cwd: "/Users/me/Codex/ReTerm", tty: "", sessionId: "a", topic: "ReTerm live sessions"),
-            Entry(kind: "claude", cwd: "/Users/me/Teaching/VCE", tty: "", sessionId: "b", reopened: true, topic: "VCE 练习卷"),
-        ]
-        let closed = Snapshot(date: now.addingTimeInterval(-50 * 3600), closed: true, entries: [
-            Entry(kind: "shell", cwd: "/Users/me/Downloads", tty: ""),
-        ])
-        let auto = Snapshot(date: now.addingTimeInterval(-1800), closed: true, entries: [
-            Entry(kind: "claude", cwd: "/Users/me/Projects/site", tty: "", sessionId: "d", topic: "Fix the nav bar on mobile"),
-        ], auto: true)
-        var older = closed
-        older.id = UUID()
-        model.history = [finished, auto, closed, older]
-        model.pins = [Entry(kind: "codex", cwd: "/Users/me/Projects/api", tty: "", sessionId: "c", topic: "API rate limiter")]
-        model.openTabs = 3
     } else {
+        model.usage.preview(sample: false)
         model.history = History.loadFillingTopics()
         model.pins = Pins.load()
         model.live = scanLiveSessions(includeTitles: !model.hideTitles)

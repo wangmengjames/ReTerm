@@ -1,78 +1,39 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="ReTerm icon"></p>
+<p align="center"><img src="docs/icon.png" width="88" alt="ReTerm"></p>
 
 <h1 align="center">ReTerm</h1>
 
-**给 Terminal 窗口和 Claude Code 会话用的"重新打开关闭的标签页"。**
+<p align="center"><strong>找回刚关掉的终端，接着上次的对话继续做。</strong></p>
 
-[English](README.md) | 简体中文
+<p align="center">
+  <a href="https://github.com/wangmengjames/ReTerm/releases/latest">下载 Mac 版</a> ·
+  <a href="https://github.com/wangmengjames/ReTerm/releases/download/v0.7.0/ReTerm-demo-zh.mp4">看中文演示</a> ·
+  <a href="README.md">English</a>
+</p>
 
-ReTerm 是一个很小的 macOS 菜单栏工具。点一下，关掉所有 Terminal 窗口并记住它们；之后在 ReTerm 的面板里点任意一条，它就在原来的文件夹里重新打开，[Claude Code](https://claude.com/claude-code) 会话也自动恢复。
+ReTerm 是一个 macOS 菜单栏工具。切换项目前，先把一组 Terminal 标签页存下来。下次按项目找回 Claude Code、Codex CLI 或 Antigravity CLI 标签页，在原目录继续工作。普通终端会在原目录打开一个新的 shell。
 
-菜单栏默认只显示一个 ReTerm 图标。点开后，可以查看 Terminal、iTerm2、VS Code 和 Claude App 中正在运行的会话，以及你选择监测的 AI 用量。
+你还可以查看哪些 Claude Code 会话在等你处理，按需开启 AI 剩余额度监测。菜单栏默认只显示一个 ReTerm 图标。
 
-<p align="center"><img src="docs/panel.png" width="400" alt="ReTerm 面板：正在运行的 Claude Code 会话、状态和“完成”按钮，下面是今天完成的会话和“打开”按钮"></p>
+<p align="center"><img src="docs/panel-zh.png" width="400" alt="ReTerm 中文面板示例，展示待处理会话、可恢复的对话和 AI 剩余额度"></p>
 
-## 为什么做这个
+## 第一次使用
 
-同时开着好几个 Claude Code 会话时，桌面上会堆满不敢关的 Terminal 窗口：一旦关掉，想找回来就得先进对应文件夹，再运行 `claude --resume`，然后从列表里挑出正确的那个会话。ReTerm 把这些变成点一下。
+**macOS 13 及以上 · 支持 Apple 芯片和 Intel · [MIT 开源许可](LICENSE)**
 
-## 功能
+1. 从[最新发布页](https://github.com/wangmengjames/ReTerm/releases/latest)下载 **ReTerm.zip**。解压，将 **ReTerm.app** 拖到「应用程序」并打开。应用使用临时签名，尚未经过 Apple 公证。若 macOS 拦截首次启动，请先核对来源，确认信任后再到「系统设置 → 隐私与安全性」选择「仍要打开」。
+2. 点菜单栏的回转箭头，进入 **⚙︎ → 试用示例**，点 **恢复对话**。示例使用虚构的项目，不会打开或关闭真实标签页。
+3. 在 Mac 自带的 **Terminal（终端）** 里进入一个项目文件夹，回到 ReTerm 点 **保存快照**。当前标签页会保持打开。以后想回到这个项目，在记录里点 **打开** 或 **恢复对话** 即可。
 
-- **实时会话列表**：列出每个正在运行的 Claude Code 会话，显示它在做什么（*Permission request* 权限请求、*Your turn* 等你回复、*Working* 运行中）、在哪个 App 里、持续了多久。点一下就跳到它的窗口：精确到 Terminal 或 iTerm2 的那个标签页、打开着那个文件夹的 VS Code 窗口，或者 Claude App 里的那个会话。
-- **标记为已完成**：点 Terminal 会话右边的 **完成**，就把它存进 **今天完成** 并关掉窗口，之后随时可以从那里重新打开，对话自动恢复。如果会话还在工作，会先问你。
-- **直接关窗口也不会丢**：在 Terminal.app 里运行的 Claude Code 会话，如果不是通过 ReTerm 结束的（你关掉了它的窗口、输入了 `/exit` 或 `/clear`、退出了 Terminal，或者重启了电脑），会自动存进 **今天关闭**，随时可以重新打开并恢复对话。可以在 ⚙︎ 设置里用 **自动记住我自己关掉的会话** 关闭这个功能。
-- **自定义菜单栏**，可在图标旁显示 AI 剩余额度、等待你授权或回复的 Claude Code 会话数，或同时显示两者。
-- **隐藏会话标题**（在 ⚙︎ 设置里）：用文件夹名代替会话标题，适合共享屏幕时使用。
-- **中文或英文**：默认跟随系统语言，也可以在 ⚙︎ 设置里选。
-- **Save & Close All Terminal Windows**：记录所有打开的 Terminal 标签页后全部关闭。如果有 Claude 会话还在工作，会先提醒。
-- **Close All, Update Claude Code & Reopen（全部关闭、更新 Claude Code 再重新打开）**：保存并关闭所有 Terminal 标签页，运行 `claude update`，再把原来的标签页重新打开，每个 Claude 会话在新版本上继续。更新失败时标签页照样会恢复，并显示 `claude update` 的输出。
-- **一眼能认出来的条目**：每条显示会话标题（就是 Claude Code 写在窗口标题栏上的那句话）和所在文件夹。
-- **恢复单个或全部**：Claude Code 会话用 `claude --resume` 恢复；普通 shell 在原文件夹重新打开。已恢复的条目会打勾。
-- **历史记录**：今天的记录全部展开显示；更早的（最近 30 组）收在 **更早** 里。
-- **Save Snapshot Only**：只记录，不关闭。
-- **窗口回到原来的位置**：重新打开的窗口会回到保存时的位置和大小。
-- **用键盘恢复上一个**：在任何地方按 `⌃⌥⌘T`，就把最近关闭的那个标签页找回来，像浏览器里的 `⌘⇧T`。
-- **搜索与管理**（放大镜图标）：把 ReTerm 记住的所有内容放在一个可搜索的列表里，可以重新打开、置顶或删除；置顶的条目固定显示在面板上方，不会被新记录挤掉。
-- **也支持 Codex CLI 会话**：运行 OpenAI Codex 的 Terminal 标签页会连同会话一起保存，重新打开时用 `codex resume` 恢复。
-- **内置更新**：**Check for Updates…** 一键安装最新版并重启。
-- 小而原生：几千行 Swift，无第三方依赖，同时支持 Apple 芯片和 Intel。
+<details>
+<summary>用终端安装，或从源码编译</summary>
 
-## AI 用量
-
-点开 ReTerm，进入 **⚙︎ → AI 用量**。
-
-- 在 **面板显示** 中选择要监测的服务。未连接的服务只在设置中列出。面板每 5 分钟自动刷新，也可手动刷新。服务提供重置时间时，面板会按本地时间显示。
-- **菜单栏** 默认选中 **仅图标**。可多选服务，按面板顺序显示各服务的**最低剩余百分比**，跳过暂无读数的服务。可另行开启待处理会话计数，数量大于零时显示在最前面。套餐名只出现在面板里。
-- 在 **套餐标签** 中可用自选名称覆盖服务提供的套餐名。选回 **自动** 即可恢复。
-
-| 服务 | 数据来源 |
-| --- | --- |
-| ChatGPT · Codex | 需要先登录 Codex。**ChatGPT Pro** 仅为显示标签，百分比只代表 Codex 额度，通过本机的 `account/rateLimits/read` 读取。 |
-| Claude Desktop | 读取 Claude 桌面版的最新额度样本。若 Free 等套餐没有提供百分比，面板仅显示本机今天的 Claude 桌面版前台使用时长估算值。每 10 秒采样，空闲超过两分钟后暂停累计，不含网页和命令行。 |
-| Gemini · Web | [Gemini 网页版](https://gemini.google.com/usage)的用量，需下方的可选 Chrome 扩展。Web 旁显示实际采样时间。 |
-| Gemini · Antigravity | 通过 `agy usage --json` 读取 Antigravity 中的 Gemini 模型额度，单独计算。 |
-| Cursor | 点 **连接 Cursor**，在窗口内登录 Cursor 官网，再点 **检查用量**。若后台提供 Auto 和 API 的百分比，会分开显示。这个个人用量接口未公开承诺兼容性。**断开 Cursor 连接** 会清除 ReTerm 的 WebKit 登录数据。 |
-
-**可选的 Gemini 网页版连接**。点 **AI 用量 → 连接 Gemini 网页版 → 设置并显示文件夹**，注册本机通信程序并定位 **GeminiBridge**。在 Chrome 的扩展程序页开启开发者模式，点 **加载已解压的扩展程序** 并选择该文件夹。登录 Gemini，保持用量页为英文，点扩展 **ReTerm – Gemini web usage** 开始，重新点击停止。开启后每 5 分钟使用临时后台标签页查询一次。你切换过去操作的标签页会保留。显示 **!** 时表示已暂停，检查登录状态和页面后再次点击。ReTerm 的刷新按钮会重读最新网页快照。额度重置后或样本超过 15 分钟后隐藏旧数字。
-
-命令行运行 `~/Applications/ReTerm.app/Contents/MacOS/ReTerm --usage` 可查看已启用服务的读数，不包含账号标识。
-
-## 安装
-
-把下面这行粘贴到 Terminal：
+[安装脚本](install.sh)会下载最新版，根据 GitHub 发布页提供的摘要校验压缩包，验证应用签名，然后安装到 `~/Applications` 并启动。替换已有版本时会保留一份旧版，方便回退。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wangmengjames/ReTerm/main/install.sh | zsh
 ```
 
-它会把最新版下载到 `~/Applications` 并启动。之后在菜单栏找新出现的图标。
-
-<details>
-<summary>其他安装方式</summary>
-
-**手动下载。** 从[最新 Release](https://github.com/wangmengjames/ReTerm/releases/latest) 下载 `ReTerm.zip`，解压后把 `ReTerm.app` 拖到"应用程序"文件夹。这个 App 没有经过 Apple 公证，第一次打开会被拦截：到"系统设置 › 隐私与安全性"里点**仍要打开**。用上面的安装命令可以省掉这一步。
-
-**从源码编译。** 需要 Xcode 命令行工具（`xcode-select --install`）。
+从源码编译需要 Xcode 命令行工具。如果 ReTerm 正在运行，请先退出，再执行以下命令。
 
 ```sh
 git clone https://github.com/wangmengjames/ReTerm.git
@@ -83,24 +44,87 @@ open ~/Applications/ReTerm.app
 
 </details>
 
-第一次使用 **Save & Close** 时，macOS 会询问是否允许 ReTerm 控制 Terminal，请点允许。这个权限只用来查找、切换、关闭 Terminal 窗口和恢复窗口位置。
+## 保存和恢复
 
-## 隐私
+| 想做什么 | 在 ReTerm 里怎么做 |
+| --- | --- |
+| 先保存，继续工作 | 点 **保存快照**，记录当前检测到的所有 Terminal 标签页，任务继续运行。 |
+| 只关闭部分标签页 | 点 **保存并关闭…**，逐项检查，取消勾选需要保持运行的标签页，再点 **保存并关闭所选项**。 |
+| 接着上次的对话 | 点 **恢复对话**，ReTerm 会调用 `claude --resume` 或 `codex resume`。如果没能记录 Codex 会话编号，点 **打开** 后需要在 Codex 中选择会话。 |
+| 恢复一组标签页 | 点 **全部重新打开**，会跳过已标记为重新打开的条目。若快捷键可用，按 **⌃⌥⌘T** 可找回最近关闭且尚未重新打开的一项。 |
+| 找到常用项目 | 点放大镜搜索、置顶或删除记录。历史最多保留 30 组，置顶项单独保存。 |
 
-历史记录保存在本机的 `~/Library/Application Support/ReTerm/history.json`。每天最多自动检查一次 GitHub 更新。开启用量监测后，Codex 和 Antigravity 通过各自的本机工具查询额度，不发送模型提示。Cursor 在 ReTerm 独立的 WebKit 窗口登录。ReTerm 不从其他应用复制浏览器 Cookie 或密钥。Claude 的当日前台总时长保存在本机。可选扩展只在 Gemini 用量页运行，仅向本机发送额度百分比、周期名称和重置时间文字。最新的数字快照保存在 `~/Library/Application Support/ReTerm/gemini-web.json`。用量数据不会发送到 GitHub。
+**关闭标签页会中断其中的进程**，包括本地服务、编译和正在执行的 AI 任务。请先保存工作。ReTerm 能重开目录，或调用对应的命令行工具恢复对话。正在运行的命令、滚动记录和进程里未保存的内容都无法恢复。同一窗口里还有其他标签页时，已结束任务的标签页可能仍然可见。
 
-## 限制
+恢复时，ReTerm 会先检查目录和所需的命令，再尝试在新标签页中核实 shell 所在的目录或会话编号。记录旁的对勾表示已确认重新打开。看到 **待核实** 时，请先查看 Terminal，避免重复启动。遇到 **失败**，请检查原磁盘、文件夹权限、登录 shell 及终端报错。原窗口位置仍在当前屏幕范围内时，ReTerm 也会尝试恢复位置和大小。
 
-- 保存、关闭和恢复只支持系统自带的 Terminal.app（不支持 iTerm2、Ghostty、VS Code 终端）。实时会话列表支持 Terminal、iTerm2、VS Code 及同类编辑器（Cursor、Windsurf、VSCodium）和 Claude App；tmux 里的会话会列出来，但不能跳转。“标记为已完成”只支持 Terminal 里的会话；如果它的标签页和别的标签页在同一个窗口里，会话会结束，但那个标签页会留着。
-- 自动记录"自己关掉的会话"只支持 Terminal.app 里的会话（不含 iTerm2、VS Code、Claude App 和 tmux）。从没发过消息的会话不记录。每天的 **关闭** 分组最多保留 40 个会话。
-- 不恢复滚动历史和正在运行的命令；普通 shell 恢复为同一文件夹里的新 shell。
-- `~/.claude/sessions` 和会话记录的格式不是公开接口，可能随 Claude Code 版本变化。
-- 更新后 macOS 可能会再问一次是否允许控制 Terminal，因为 App 没有用开发者证书签名。
+**Antigravity CLI** 使用明确的启动会话编号请求恢复，例如 `agy --conversation <UUID>`。没有可靠编号时，**新开会话** 只在原目录启动 `agy`，不会擅自继续最近的对话。请在终端核实实际打开的会话。
 
-## 卸载
+### 哪些会话会自动保存？
 
-如果启用了连接，先断开 Cursor 并移除可选的 Gemini 扩展及其本机配置 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/io.github.reterm.gemini.json`。在面板里退出 ReTerm，然后删除 `~/Applications/ReTerm.app` 和 `~/Library/Application Support/ReTerm`。
+- **Terminal 中的 Claude Code** 会话，即使你手动关了窗口，也可能出现在 **今天关闭**。ReTerm 需要事先检测到这个会话。从未发送过消息的空会话会跳过，每天最多自动记录 40 项。可在 **⚙︎ → 自动记住我自己关掉的会话** 中关闭此功能。
+- **Codex CLI、Antigravity CLI 和普通终端** 需要在关闭前手动保存快照，或通过 **保存并关闭…** 记录。
+- **正在运行的 Claude Code 会话** 还可从 iTerm2、VS Code 及同类编辑器、Claude 桌面版中列出。有 **前往** 按钮时可以直接跳转。tmux 中的会话只能查看。保存与恢复标签页仅支持 Mac 自带的 Terminal。在面板里右键点击其中一个 Terminal 的 Claude Code 会话，可选择 **保存并结束会话…**。
 
-## 许可
+## 可选的 AI 用量监测
 
-MIT
+打开 **⚙︎ → AI 用量与菜单栏…**。为想查看的来源开启 **监测**，然后分别勾选 **面板** 和 **菜单栏**。拿到有效百分比后，就能将它放到菜单栏。点 **仅显示图标** 可清除菜单栏上的数字，保留监测。也可以单独显示等待你回复或授权的 Claude Code 会话数。
+
+每个来源默认显示**剩余比例最低的一项额度**。点开一行可查看所有周期、采样时间和已知的重置时间。ReTerm 约每 5 分钟检查一次。额度重置或采样超过 15 分钟后，旧百分比会消失。**套餐标签**只改变显示名称，无法核实订阅或更改额度。
+
+| 来源 | 连接方式和数据范围 |
+| --- | --- |
+| ChatGPT · Codex | 先登录 Codex CLI。这里只显示 Codex 工具返回的额度，ChatGPT 聊天可能有其他限制。 |
+| Claude Code | 开启监测后用 `claude auth status --json` 查询套餐。要接收剩余百分比，点 **连接状态行…**，确认后重启 Claude Code。通过 [Claude Code 状态行](https://code.claude.com/docs/en/statusline) 接收额度，已有 HUD 继续收到原始输入。仅保存额度数字和时间。可能需要正常使用一次对话才会出现读数。 |
+| Claude 桌面版 | 读取桌面应用最新的本机额度记录。没有百分比时，可显示当天在本机使用桌面版的估算前台时长，排除 Claude Code、网页和长时间空闲。 |
+| Antigravity | 需登录支持 `agy usage --json` 的命令行工具。只统计 Antigravity 中的 Gemini 模型，与 Gemini 网页版分开显示。 |
+| Gemini 网页版 · 测试版 | 需要下方的可选 Chrome 扩展。目前试验性支持英文、简体中文和繁体中文用量页。 |
+| Cursor · 测试版 | 点 **连接…**，在单独的窗口里登录 Cursor 官网，再点 **检查用量**。若页面提供 Auto 和 API 百分比，会分开显示。相关接口未公开，可能变化。点 **断开连接** 可清除 ReTerm 内的 WebKit 登录数据。 |
+
+<details>
+<summary>在 Chrome 121 或更高版本中连接 Gemini 网页版</summary>
+
+1. 在 Gemini 网页版一行，点 **设置 Chrome… → 设置并显示文件夹**。ReTerm 会注册本机通信程序，并在访达中定位 **GeminiBridge** 文件夹。
+2. 从旧版升级时，重新执行上一步并在 Chrome 中重新加载扩展。首次使用时，在 Chrome 打开 `chrome://extensions`，开启「开发者模式」，点「加载已解压的扩展程序」并选择该文件夹。
+3. 登录后确认能看到 [Gemini 用量页](https://gemini.google.com/usage)。在 Chrome 点 **ReTerm – Gemini web usage** 扩展图标开始检查，再点一次即可停止。
+
+开启后，扩展每 5 分钟通过临时后台标签页检查一次。你切换过去操作的标签页会保留。图标显示 **…** 时会稍后重试，显示 **!** 时检查已暂停。请核对登录状态、页面语言和 ReTerm 安装位置，再点扩展图标重试。ReTerm 面板里的刷新按钮只会重新读取最近一次网页采样。
+
+</details>
+
+## 常见问题
+
+- **找不到菜单栏图标？** 从访达或聚焦搜索重新打开 ReTerm。如果某块屏幕的菜单栏太拥挤，可在用量设置中选择 **仅显示图标**。
+- **无法控制终端？** 到「系统设置 → 隐私与安全性 → 自动化 → ReTerm」检查 Terminal 权限。切换、关闭和定位窗口时可能需要授权。更新后系统可能再次询问。
+- **看不到额度？** 点 **管理来源**，检查登录状态和对应的命令行工具，再选 **重试** 或 **全部刷新**。暂时没有读数时，无法据此判断额度是否耗尽。
+- **如何更新？** 点 **⚙︎ → 检查 ReTerm 更新…** 升级本应用。点 **⚙︎ → 更新命令行工具**，再选 **Claude Code、Codex 或 Antigravity**。ReTerm 会识别安装来源。内置版会引导你打开所属应用。独立版确认后只会运行所选工具的更新命令，不会关闭 Terminal 标签页。Codex 自身的更新可能重启后台服务，请先等任务完成。
+
+有些功能依赖本地会话记录或第三方页面格式，可能随版本变化。欢迎[提交问题](https://github.com/wangmengjames/ReTerm/issues)，请附上 macOS 和 ReTerm 版本、复现步骤，以及遮去私人信息的截图。
+
+## 隐私和本地数据
+
+ReTerm 读取本机进程与会话信息，包括用于生成标题的对话记录片段。历史、置顶项和最新的 Gemini 网页版采样保存在 `~/Library/Application Support/ReTerm`。共享屏幕时，可开启 **⚙︎ → 隐藏会话标题和路径**。此设置只遮盖面板和历史窗口里的信息，原始记录与 Terminal 窗口保持不变。
+
+AI 用量监测按需启用。Codex 和 Antigravity 通过各自的工具查询，不发送模型提示。Cursor 单独登录。Gemini 扩展仅向 ReTerm 传递用量百分比、周期标签和重置时间文字。ReTerm 每天最多自动向 GitHub 检查一次更新，不会把用量或会话历史发送到 GitHub。
+
+<details>
+<summary>命令行用法</summary>
+
+请按实际安装位置调整路径。会话与历史输出可能含有私人路径和标题。
+
+```sh
+reterm="$HOME/Applications/ReTerm.app/Contents/MacOS/ReTerm"
+"$reterm" --usage          # 已启用的数据来源，不含账号标识
+"$reterm" --live           # 正在运行的 Claude Code 会话
+"$reterm" --list           # 检测到的 Terminal 标签页
+"$reterm" --history        # 保存的历史分组
+"$reterm" --check-update   # 当前版本和最新发布版本
+```
+
+还可使用 `--jump <session-id>`、`--finish <session-id>` 和 `--update-claude`。其中 `--finish` 会保存并结束对应的会话。
+
+</details>
+
+移动或卸载应用前，如已连接 Claude Code，请先到 **AI 用量与菜单栏** 断开状态行，恢复 Claude Code 的 `settings.json` 中原有的命令。重启 Claude Code 后生效。
+
+如需卸载，请先断开已连接的 Cursor。若安装过 Gemini 扩展，请移除扩展及其注册文件 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/io.github.reterm.gemini.json`。选择 **⚙︎ → 退出 ReTerm**，再删除应用。若还想清除本机历史和置顶项，可删除 `~/Library/Application Support/ReTerm`。

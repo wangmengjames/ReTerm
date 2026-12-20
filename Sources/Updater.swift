@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 /// Checks GitHub Releases for a newer version and can replace the running app with it.
@@ -11,6 +12,7 @@ enum Updater {
         struct Asset: Decodable {
             let name: String
             let browser_download_url: String
+            let digest: String?
         }
         let tag_name: String
         let html_url: String
@@ -18,7 +20,13 @@ enum Updater {
         let assets: [Asset]
 
         var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name }
-        var zipURL: URL? { assets.first { $0.name == Updater.assetName }.flatMap { URL(string: $0.browser_download_url) } }
+        var archive: Asset? { assets.first { $0.name == Updater.assetName } }
+        var zipURL: URL? {
+            guard let link = archive?.browser_download_url,
+                  link == "https://github.com/\(Updater.repo)/releases/download/\(tag_name)/\(Updater.assetName)"
+                else { return nil }
+            return URL(string: link)
+        }
     }
 
     enum UpdateError: LocalizedError {
@@ -54,6 +62,7 @@ enum Updater {
 
     static func fetchLatest(completion: @escaping (Result<Release, Error>) -> Void) {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("ReTerm", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
@@ -88,6 +97,14 @@ enum Updater {
                 if let error { throw error }
                 if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw UpdateError.http(http.statusCode) }
                 guard let file else { throw UpdateError.noAsset }
+                // Verify the exact release asset before extraction, in addition to bundle checks.
+                guard let digest = release.archive?.digest, digest.hasPrefix("sha256:") else {
+                    throw UpdateError.badArchive("No SHA-256 digest supplied by GitHub")
+                }
+                let hash = SHA256.hash(data: try Data(contentsOf: file, options: .mappedIfSafe))
+                guard "sha256:" + hash.map({ String(format: "%02x", $0) }).joined() == digest.lowercased() else {
+                    throw UpdateError.badArchive("SHA-256 mismatch")
+                }
                 let fm = FileManager.default
                 // Same volume as the app, so the final swap is a rename.
                 let work = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: bundle, create: true)

@@ -1,80 +1,39 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="ReTerm icon"></p>
+<p align="center"><img src="docs/icon.png" width="88" alt="ReTerm"></p>
 
 <h1 align="center">ReTerm</h1>
 
-**"Reopen closed tab", for Terminal windows and Claude Code sessions.**
+<p align="center"><strong>Reopen a closed Terminal tab and pick up the conversation.</strong></p>
 
-[![Release](https://img.shields.io/github/v/release/wangmengjames/ReTerm)](https://github.com/wangmengjames/ReTerm/releases/latest)
-![macOS 13+](https://img.shields.io/badge/macOS-13%2B-blue)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+<p align="center">
+  <a href="https://github.com/wangmengjames/ReTerm/releases/latest">Download for Mac</a> ·
+  <a href="https://github.com/wangmengjames/ReTerm/releases/download/v0.7.0/ReTerm-demo-zh.mp4">Watch the demo in Chinese</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-English | [简体中文](README.zh-CN.md)
+ReTerm lives in the macOS menu bar. Save a group of Terminal tabs before switching projects. Return to a Claude Code, Codex CLI or Antigravity CLI tab in its original folder. For a regular shell, ReTerm opens a fresh shell in that folder.
 
-ReTerm is a tiny macOS menu bar app. One click closes every Terminal window and remembers them. Later, pick any one from ReTerm's panel and it comes back in the right folder, with its [Claude Code](https://claude.com/claude-code) session resumed.
+See which Claude Code sessions need your attention and, if you like, check your remaining AI quota. The menu bar shows just the ReTerm icon by default.
 
-Click the menu bar icon to see running sessions in Terminal, iTerm2, VS Code and the Claude app, along with any AI usage limits you choose to track. By default, only the icon appears in the menu bar.
+<p align="center"><img src="docs/panel.png" width="400" alt="ReTerm with sample sessions, a saved conversation and remaining AI quotas"></p>
 
-<p align="center"><img src="docs/panel.png" width="400" alt="The ReTerm panel: running Claude Code sessions with their status and a Done button, then sessions finished today with an Open button"></p>
+## Get started
 
-## Why
+**macOS 13 or later · Apple silicon and Intel · [MIT](LICENSE)**
 
-If you run several Claude Code sessions at once, you end up with a wall of Terminal windows you are afraid to close, because getting one back means finding the folder, running `claude --resume` and picking the right session from a list. ReTerm turns that into one click.
+1. Download **ReTerm.zip** from the [latest release](https://github.com/wangmengjames/ReTerm/releases/latest). Unzip it, move **ReTerm.app** to Applications, then open it. The app uses an ad hoc signature and has no Apple notarisation. If macOS blocks launch, review the source before choosing **Open Anyway** in **System Settings → Privacy & Security**.
+2. Click the curved arrow in the menu bar. Choose **⚙︎ → Try the Example** and click **Resume**. This walkthrough uses a fictional conversation and leaves your tabs untouched.
+3. Open Apple's **Terminal** in a project folder. Choose **Save Snapshot** in ReTerm. Your tabs stay open. When you're ready to return, click **Open** or **Resume** in the saved group.
 
-## Features
+<details>
+<summary>Install from Terminal or build from source</summary>
 
-- **Live sessions**: every running Claude Code session with what it is doing (*Permission request*, *Your turn*, *Working*), where it runs and for how long. Click one to bring its window to the front: the exact Terminal or iTerm2 tab, the VS Code window holding its folder, or the session in the Claude app.
-- **Mark one finished**: click **Done** on a Terminal session. It is saved under **Finished today** and its window closes; reopen it from there whenever you like, with the conversation resumed. A session that is still working asks first.
-- **Closing the window does not lose the session**: a Claude Code session running in Terminal.app that ends without ReTerm being told (you closed its window, typed `/exit` or `/clear`, quit Terminal, or restarted the Mac) is saved under **Closed today** automatically, ready to reopen with the conversation resumed. Turn it off in ⚙︎ settings with **Remember Sessions I Close Myself**.
-- **Customise the menu bar** to show remaining AI quotas, the number of Claude Code sessions waiting for permission or a reply, or both.
-- **Hide Session Titles** (in ⚙︎ settings): shows folder names instead of session titles, for screen sharing.
-- **English or Chinese**: follows the system language, or pick one in ⚙︎ settings.
-- **Save & Close All Terminal Windows**: records every open Terminal tab, then closes them. Warns you first if a Claude session is still working.
-- **Close All, Update Claude Code & Reopen**: saves and closes every Terminal tab, runs `claude update`, then opens the same tabs again, so each Claude session resumes on the new version. If the update fails, the tabs still come back and ReTerm shows what `claude update` said.
-- **Entries you can recognise**: each one shows the session's title (the same one Claude Code puts in the window title bar) and its folder.
-- **Reopen one or all**: Claude Code sessions are resumed with `claude --resume`; plain shells reopen in their folder. Reopened entries get a tick.
-- **History**: everything from today is shown open; earlier days (the last 30 groups) are kept under **Earlier**.
-- **Save Snapshot Only**: record without closing anything.
-- **Windows come back where they were**: each reopened window returns to the position and size it had when it was saved.
-- **Reopen the last one from the keyboard**: `⌃⌥⌘T` anywhere brings back the most recently closed tab, like `⌘⇧T` in a browser.
-- **Search & Manage** (the magnifying glass): one searchable list of everything ReTerm remembers. Reopen, pin or delete entries; pinned ones stay at the top of the panel and never age out.
-- **Codex CLI sessions too**: a Terminal tab running OpenAI Codex is saved with its session and reopened with `codex resume`.
-- **Built-in updates**: **Check for Updates…** installs the newest release and relaunches.
-- Small and native: a few thousand lines of Swift, no dependencies, universal binary (Apple silicon and Intel).
-
-## AI usage
-
-Click ReTerm and open **⚙︎ → AI Usage**.
-
-- **Show in Panel** selects which services ReTerm monitors. Disconnected services appear only in settings. The panel shows each limit and its local reset time, when available. Refresh manually or wait for the five-minute check.
-- **Menu Bar** defaults to **Icon Only**. Select one or more available services to show each one's **lowest remaining percentage**. Percentages follow panel order, skipping services without a reading. The optional waiting count appears first when nonzero. Plan labels stay in the panel.
-- **Plan Labels** lets you override the automatic plan name in the panel. Selecting **Automatic** restores the name supplied by the service.
-
-| Service | What ReTerm measures |
-| --- | --- |
-| ChatGPT · Codex | Sign in to Codex first. **ChatGPT Pro** is a display label. Percentages cover Codex only, via the local app server's read-only `account/rateLimits/read`. |
-| Claude Desktop | ReTerm reads the latest Claude Desktop sample. If percentages are unavailable, as can happen on Free, the panel shows only today's approximate foreground time in Claude Desktop on this Mac. Tracking samples every ten seconds, skips idle periods over two minutes and excludes the browser and CLI. |
-| Gemini · Web | [Gemini web usage](https://gemini.google.com/usage), via the optional Chrome extension below. The Web timestamp is the actual sample time. |
-| Gemini · Antigravity | Gemini models in Antigravity via `agy usage --json`. This allowance is separate from the Gemini web app. |
-| Cursor | Click **Connect Cursor**, sign in on Cursor's own page in the ReTerm window, then choose **Check usage**. If available, the dashboard's Auto and API percentages appear separately. The personal usage endpoint is undocumented and can change. Use **Disconnect Cursor** to clear ReTerm's WebKit data. |
-
-**Gemini web** is optional. Choose **AI Usage → Connect Gemini Web… → Set Up & Show Folder** to register the local messaging host and reveal **GeminiBridge**. In Chrome, open Extensions, turn on Developer mode and choose **Load unpacked** with that folder. With Gemini signed in and its usage page in English, click **ReTerm – Gemini web usage** to start. Click again to stop. While enabled it checks the usage page in a temporary background tab every five minutes. It leaves tabs you interact with alone. A **!** means checks paused. Check the page or sign-in and click again to retry. The refresh button in ReTerm rereads the last web sample. Readings expire at reset or after 15 minutes.
-
-## Install
-
-Paste this into Terminal:
+The [installer](install.sh) downloads the latest release, checks the archive against GitHub's release digest and verifies the app signature. It installs into `~/Applications`, keeps one previous copy for rollback when replacing the app and launches ReTerm.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wangmengjames/ReTerm/main/install.sh | zsh
 ```
 
-It downloads the latest release into `~/Applications` and starts it. Look for the new icon in the menu bar.
-
-<details>
-<summary>Other ways to install</summary>
-
-**Download manually.** Get `ReTerm.zip` from the [latest release](https://github.com/wangmengjames/ReTerm/releases/latest), unzip it and move `ReTerm.app` to your Applications folder. The app is not notarised by Apple, so the first launch is blocked: open System Settings › Privacy & Security and click **Open Anyway**. The install command above avoids this step.
-
-**Build from source.** Needs the Xcode command line tools (`xcode-select --install`).
+To build a universal app with the Xcode command line tools, run the following commands. Quit any running copy before installing.
 
 ```sh
 git clone https://github.com/wangmengjames/ReTerm.git
@@ -85,45 +44,87 @@ open ~/Applications/ReTerm.app
 
 </details>
 
-The first time you use **Save & Close**, macOS asks whether ReTerm may control Terminal. Allow it. It is only used to find, switch to, close and reposition Terminal windows.
+## Save and return to work
 
-## How it works
+| What you want to do | How it works |
+| --- | --- |
+| Keep working, save a reference | **Save Snapshot** records all detected Terminal tabs without interrupting them. |
+| Close selected tabs | **Save & Close…** shows the list first. Review each selection and uncheck anything that must keep running. Confirm with **Save & Close Selected**. |
+| Recover a conversation | Click **Resume** to run `claude --resume` or `codex resume`. If no Codex session ID was captured, **Open** brings up the Codex picker. |
+| Return to a group | **Reopen All** skips entries already marked as reopened. **⌃⌥⌘T** opens the most recent closed entry still waiting to be reopened, when the shortcut is available. |
+| Find an older project | Use the magnifying glass to search, pin or delete entries. ReTerm keeps up to 30 history groups. Pins are stored separately. |
 
-- Running sessions are read from `~/.claude/sessions/<pid>.json` (only the session's id, folder, name, status and where it was started from; ReTerm never reads the tokens stored beside them). A file counts only while its process is still the one that wrote it, checked by process start time. The window a session lives in is found by walking up its parent processes to the app.
-- Open tabs are found from the process table: every `login` process started by Terminal.app is one tab.
-- If a Claude Code process is running in a tab, its folder and session id are read from `~/.claude/sessions/<pid>.json`, and its title from the session transcript. Otherwise the folder of the innermost process in the tab is used.
-- Closing sends `SIGHUP` to the processes in each tab (the same signal Terminal sends when you close a window), then asks Terminal to close the now-idle windows.
-- Reopening writes a small `.command` script and opens it with Terminal. Claude is started through your interactive login shell, so your own aliases and `PATH` apply.
+**Closing a tab interrupts its processes**, including local servers, builds and active AI tasks. Save your work first. ReTerm can reopen a directory or request a saved conversation from its CLI. It cannot restore running commands, scrollback or unsaved process state. In a shared window a stopped tab may stay visible.
 
-## Privacy
+Recovery is best effort. ReTerm checks the folder and CLI, then looks for a matching shell or session in the new Terminal tab. A checkmark indicates a confirmed reopen. If ReTerm reports **unverified**, check Terminal before trying again to avoid duplicates. If it reports **failed**, check the original drive, folder permissions, login shell and CLI error. ReTerm also tries to restore the saved window position when it fits on a connected display.
 
-History stays in `~/Library/Application Support/ReTerm/history.json`. ReTerm checks for GitHub releases at most once a day automatically. Usage checks are opt-in per service. Codex and Antigravity query their own services through local tools without sending a model prompt. Cursor uses a separate WebKit sign-in. No browser cookies or keys are copied from other apps. Claude's daily foreground total is local. The optional extension runs on the exact Gemini usage page and sends only usage percentages, window labels and reset text to ReTerm. Its latest numeric snapshot stays in `~/Library/Application Support/ReTerm/gemini-web.json`. No usage data goes to GitHub.
+**Antigravity CLI** uses an explicit launch UUID to request the conversation with `agy --conversation <UUID>`. Without a known ID, **New Session** starts `agy` in the original folder. ReTerm never guesses the last conversation. Verify the result in Terminal.
 
-## Limits
+### What gets remembered automatically?
 
-- Save & Close and Reopen work with Terminal.app only (not iTerm2, Ghostty or the VS Code terminal). The live session list covers Terminal, iTerm2, VS Code and its relatives (Cursor, Windsurf, VSCodium) and the Claude app; a session inside tmux is listed but cannot be jumped to. Marking a session finished works for Terminal sessions; if its tab shares a window with other tabs, the session ends but the tab stays open.
-- Automatic recording of sessions you close yourself covers Terminal.app only (not iTerm2, VS Code, the Claude app or tmux). A session in which nothing was ever sent is not recorded. A day's **Closed** group holds at most 40 sessions.
-- Scrollback and running commands are not restored. A plain shell comes back as a new shell in the same folder.
-- The format of `~/.claude/sessions` and of session transcripts is not a documented interface and may change between Claude Code versions.
-- After an update, macOS may ask again for permission to control Terminal, because the app is not signed with a developer certificate.
+- **Claude Code in Terminal.app** can appear under **Closed today** even if you closed the window yourself. ReTerm must have seen the session. Empty conversations are skipped. Up to 40 automatic entries are kept per day. To switch this off, uncheck **⚙︎ → Remember Sessions I Close Myself**.
+- **Codex CLI, Antigravity CLI and ordinary shells** need a snapshot or **Save & Close…** before the tab goes away.
+- **Live Claude Code sessions** also appear from iTerm2, VS Code and related editors, and the Claude app. Use **Go to** where available. Sessions inside tmux can be listed but have no direct jump. Saving and reopening tabs works only in Apple's Terminal. For a Claude Code session there, right-click its live row to **Save & Finish Session…**.
 
-## Command line
+## Optional AI usage
+
+Open **⚙︎ → AI Usage & Menu Bar…**. Turn on **Monitor** for each source you want. Choose **Panel** and **Menu bar** independently. To pin a percentage, wait for a valid reading. **Icon Only** clears menu bar selections while keeping monitoring active. You can also show the count of Claude Code sessions awaiting a reply or permission.
+
+The panel shows the **lowest remaining percentage** for each source. Click a row for all limits, sample time and available reset times. Checks run about every five minutes. Percentages disappear at reset or after 15 minutes without a fresh sample. **Plan label** changes the displayed name only. It cannot verify your subscription or change your limits.
+
+| Source | Setup and scope |
+| --- | --- |
+| ChatGPT · Codex | Sign in to Codex CLI. The local app server reports Codex limits only. ChatGPT conversations may have different limits. |
+| Claude Code | Turn on monitoring to query the plan with `claude auth status --json`. To receive percentages, choose **Connect Status Line…**, confirm and restart Claude Code. The optional [status line](https://code.claude.com/docs/en/statusline) integration forwards the input to your existing HUD and saves only numeric quotas and times. A new usage sample may require a normal conversation turn. |
+| Claude Desktop | Reads the latest local quota sample. If none is available, ReTerm can show estimated foreground time in the desktop app today. This excludes Claude Code, browser use and long idle periods. |
+| Antigravity | Requires a signed-in `agy` CLI with `agy usage --json`. Shows the Gemini model limits for Antigravity separately from Gemini Web. |
+| Gemini Web · Beta | Requires the optional Chrome extension below. English, Simplified Chinese and Traditional Chinese usage pages are supported experimentally. |
+| Cursor · Beta | Choose **Connect…**, sign in on Cursor's site in the separate window and click **Check usage**. Auto and API percentages depend on Cursor's dashboard. Its undocumented interface can change. **Disconnect** clears the ReTerm WebKit sign-in. |
+
+<details>
+<summary>Set up Gemini Web in Chrome 121 or later</summary>
+
+1. On the Gemini Web row, click **Set Up Chrome… → Set Up & Show Folder**. ReTerm registers a local messaging host and reveals the **GeminiBridge** folder.
+2. For an existing installation, repeat step 1 and reload the extension in Chrome. For a new installation, open `chrome://extensions`, turn on **Developer mode** and choose **Load unpacked**. Select that folder.
+3. Sign in and check the [Gemini usage page](https://gemini.google.com/usage). Click **ReTerm – Gemini web usage** in Chrome to start checks. Click again to stop.
+
+While enabled, the extension checks the usage page in a temporary background tab every five minutes. It leaves a tab open if you interact with it. **…** indicates a scheduled retry. **!** means checks are paused. Check sign-in, page language and the ReTerm installation, then click the extension again. Refresh in ReTerm rereads the most recent web sample.
+
+</details>
+
+## Troubleshooting
+
+- **Can't find the icon?** Open ReTerm again from Finder or Spotlight. On a crowded display, choose **Icon Only** in the usage settings.
+- **Can't control Terminal?** Check **System Settings → Privacy & Security → Automation → ReTerm**. Allow Terminal for switching, closing and positioning windows. macOS may ask again after an update.
+- **Missing quota?** Open **Manage Sources**, check the sign-in and local CLI where applicable, then choose **Retry** or **Refresh All**. An unavailable reading says nothing about how much quota remains.
+- **Which update?** Select **⚙︎ → Check for ReTerm Updates…** for ReTerm itself. Under **⚙︎ → Update CLI Tools**, choose **Claude Code**, **Codex** or **Antigravity**. ReTerm directs bundled versions to their parent app. For standalone tools, confirm the selected update command. ReTerm leaves tabs open. Codex may restart its own background server, so finish any pending tasks first.
+
+Some integrations depend on local session records or third-party page layouts that may change. [Report a problem](https://github.com/wangmengjames/ReTerm/issues) with your macOS and ReTerm versions, the steps to reproduce it and a redacted screenshot.
+
+## Privacy and local data
+
+ReTerm reads local process and session information, including transcript excerpts for titles. History, pins and the latest Gemini Web snapshot live in `~/Library/Application Support/ReTerm`. **⚙︎ → Hide Titles & Paths** masks these details in the panel and history window for screen sharing. It leaves the underlying records and Terminal windows unchanged.
+
+Usage monitoring is optional. Codex and Antigravity use their own tools without sending a model prompt. Cursor signs in separately. The Gemini extension sends only usage percentages, period labels and reset text to ReTerm. ReTerm checks GitHub for updates automatically at most once a day. It sends no usage readings or session history to GitHub.
+
+<details>
+<summary>Command line</summary>
+
+Adjust the path for your installation. Session and history output can include private paths and titles.
 
 ```sh
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --usage         # enabled providers, without account identifiers
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --live          # running Claude Code sessions, as the panel lists them
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --jump <id>     # bring that session's window to the front
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --finish <id>   # save that Terminal session under Finished and close it
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --update-claude # run `claude update` only, closing nothing
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --list          # tabs that would be saved now
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --history       # saved snapshots
-~/Applications/ReTerm.app/Contents/MacOS/ReTerm --check-update  # current and latest version
+reterm="$HOME/Applications/ReTerm.app/Contents/MacOS/ReTerm"
+"$reterm" --usage          # enabled sources, without account identifiers
+"$reterm" --live           # active Claude Code sessions
+"$reterm" --list           # detected Terminal tabs
+"$reterm" --history        # saved groups
+"$reterm" --check-update   # current and latest release
 ```
 
-## Uninstall
+Other commands include `--jump <session-id>`, `--finish <session-id>` and `--update-claude`. Finishing a session saves it and ends the running session.
 
-If connected, disconnect Cursor and remove the optional Gemini extension and its host manifest `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/io.github.reterm.gemini.json`. Quit ReTerm from its panel, then delete `~/Applications/ReTerm.app` and `~/Library/Application Support/ReTerm`.
+</details>
 
-## License
+If connected, disconnect the Claude Code status line in **AI Usage & Menu Bar** before moving or uninstalling the app. This reverses the wrapper around the original command in Claude Code’s `settings.json`. Restart Claude Code to pick up the change.
 
-MIT
+To uninstall, disconnect Cursor if connected. Remove the optional Chrome extension and its registration file at `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/io.github.reterm.gemini.json` if installed. Choose **⚙︎ → Quit ReTerm**, then remove the app. Delete `~/Library/Application Support/ReTerm` only if you also want to erase your local history and pins.

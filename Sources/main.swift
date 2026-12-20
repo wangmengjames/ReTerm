@@ -16,6 +16,11 @@ func printJSON<T: Encodable>(_ value: T) {
     }
 }
 
+if args.dropFirst().first == "--claude-status" {
+    ClaudeCodeUsage.receive(forward: args.dropFirst(2).first == "--forward")
+    exit(0)
+}
+
 if args.contains("--usage") {
     // The same read-only queries as Refresh in the panel, without starting the Terminal tracker.
     _ = NSApplication.shared
@@ -148,6 +153,21 @@ if args.contains("--self-test") {
     let a = Entry(kind: "claude", cwd: "/tmp/a", tty: "ttys001", sessionId: "aaa-1", topic: "First", bounds: [1, 2, 300, 400])
     let b = Entry(kind: "codex", cwd: "/tmp/b", tty: "ttys002", sessionId: "bbb-2", topic: "Second")
     let c = Entry(kind: "shell", cwd: "/tmp/c", tty: "ttys003")
+    check(TerminalReview.stillMatches([a], current: [a, b]), "unselected tabs do not join the selection")
+    check(!TerminalReview.stillMatches([a], current: [b]), "a missing tab aborts close")
+    var moved = a
+    moved.cwd = "/tmp/new"
+    check(!TerminalReview.stillMatches([a], current: [moved]), "reused tty with a different folder aborts close")
+    var idle = a
+    idle.status = "idle"
+    var busy = a
+    busy.status = "busy"
+    check(!TerminalReview.stillMatches([idle], current: [busy]), "new Claude work requires another confirmation")
+    check(!TerminalReview.stillMatches([], current: [a]), "an empty selection never closes any tab")
+    let redacted = displayTitle("Private Topic", cwd: "/home/PrivateFolder", hidden: true)
+    check(!redacted.contains("Private Topic") && !redacted.contains("PrivateFolder"), "privacy mode hides both title and folder")
+    check(Updater.isNewer("0.7.0", than: "0.5.1") && Updater.isNewer("0.7.0", than: "0.6.1") &&
+          !Updater.isNewer("0.7.0", than: "0.7.0"), "previous releases can upgrade without a repeat offer")
     check(History.add(Snapshot(closed: false, entries: [c])), "snapshot-only group saved")
     check(History.lastClosed() == nil, "a snapshot that closed nothing is not 'last closed'")
     check(History.add(Snapshot(closed: true, entries: [a, b])), "closed group saved")

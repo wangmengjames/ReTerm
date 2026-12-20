@@ -5,7 +5,7 @@ import Foundation
 
 struct Entry: Codable {
     var id = UUID()
-    var kind: String            // "claude", "codex" or "shell"
+    var kind: String            // "claude", "codex", "agy" or "shell"
     var cwd: String
     var tty: String             // e.g. "ttys005"
     var sessionId: String?
@@ -33,6 +33,7 @@ struct Entry: Codable {
         switch kind {
         case "claude": return "sparkles"
         case "codex": return "chevron.left.forwardslash.chevron.right"
+        case "agy": return "paperplane"
         default: return "terminal"
         }
     }
@@ -40,11 +41,9 @@ struct Entry: Codable {
     var shortPath: String { (cwd as NSString).abbreviatingWithTildeInPath }
 }
 
-/// A title as shown: itself, or its folder's name while Hide Session Titles is on.
+/// Folder names may be as sensitive as the session title when screen sharing.
 func displayTitle(_ title: String, cwd: String, hidden: Bool) -> String {
-    guard hidden else { return title }
-    let folder = (cwd as NSString).lastPathComponent
-    return folder.isEmpty ? cwd : folder
+    hidden ? L("Private session", "私密会话") : title
 }
 
 struct Snapshot: Codable {
@@ -459,10 +458,14 @@ func sessionTopic(sessionId: String, cwd: String? = nil, userName: String? = nil
     return titles?.custom ?? titles?.generated ?? userName ?? titles?.firstPrompt
 }
 
-/// The topic to store for a saved entry of either kind.
+/// Only Claude and Codex have title sources.
 func storedTopic(for entry: Entry) -> String? {
     guard let id = entry.sessionId else { return nil }
-    return entry.kind == "codex" ? Codex.topic(sessionId: id) : sessionTopic(sessionId: id, cwd: entry.cwd)
+    switch entry.kind {
+    case "codex": return Codex.topic(sessionId: id)
+    case "claude": return sessionTopic(sessionId: id, cwd: entry.cwd)
+    default: return nil
+    }
 }
 
 func liveClaudeSessions() -> [Int32: ClaudeSession] {
@@ -476,7 +479,7 @@ func liveClaudeSessions() -> [Int32: ClaudeSession] {
     return result
 }
 
-/// One entry per Terminal.app tab: a Claude Code session if one is running in it, otherwise the shell.
+/// One entry per Terminal.app tab, with interactive CLI recovery where available.
 /// `codexSessions: false` skips working out which session each Codex tab shows (enough for a count).
 func detectTerminalTabs(includeTopics: Bool = true, codexSessions: Bool = true) -> [Entry] {
     let procs = processTable()
@@ -495,6 +498,15 @@ func detectTerminalTabs(includeTopics: Bool = true, codexSessions: Bool = true) 
             queue.removeFirst()
             descendants.append(next)
             queue.append(contentsOf: children[next.pid] ?? [])
+        }
+        let agy = descendants.compactMap { proc -> Entry? in
+            guard proc.tty == login.tty, let cli = Antigravity.detect(proc),
+                  let cwd = workingDirectory(of: proc.pid) else { return nil }
+            return Entry(kind: "agy", cwd: cwd, tty: login.tty, sessionId: cli.conversation, topic: "")
+        }
+        if agy.count == 1 {
+            entries.append(agy[0])
+            continue
         }
         // The process must really be Claude: a leftover session file can name a pid that has since been reused.
         if let hit = descendants.first(where: { sessions[$0.pid] != nil && ($0.comm as NSString).lastPathComponent == "claude" }),
@@ -533,47 +545,19 @@ func shellQuote(_ s: String) -> String {
 }
 
 func launchScript(for entry: Entry) -> String {
-    // The new tab reports its tty so ReTerm can put the window back where it was.
-    var lines = ["#!/bin/zsh", "tty > \(shellQuote(ttyReportFile(for: entry).path)) 2>/dev/null", "clear"]
-    lines.append("if ! cd -- \(shellQuote(entry.cwd)); then")
-    lines.append("  echo \"ReTerm: folder no longer exists: \"\(shellQuote(entry.cwd))")
-    lines.append("  exec \"${SHELL:-/bin/zsh}\" -l")
-    lines.append("fi")
-    let validId = entry.sessionId.map(isValidSessionId) ?? false
-    if entry.kind == "claude", let id = entry.sessionId, validId {
-        // Interactive shell so the user's own aliases and PATH apply to `claude`.
-        lines.append("exec \"${SHELL:-/bin/zsh}\" -lic 'claude --resume \(id); exec \"${SHELL:-/bin/zsh}\" -l'")
-    } else if entry.kind == "codex" {
-        // Without a known session, Codex's own picker lists the sessions to choose from.
-        let target = (entry.sessionId.flatMap { isValidSessionId($0) ? " " + $0 : nil }) ?? ""
-        lines.append("exec \"${SHELL:-/bin/zsh}\" -lic 'codex resume\(target); exec \"${SHELL:-/bin/zsh}\" -l'")
-    } else {
-        lines.append("exec \"${SHELL:-/bin/zsh}\" -l")
-    }
-    return lines.joined(separator: "\n") + "\n"
+    Recovery.Files().script(for: entry)
 }
 
-func ttyReportFile(for entry: Entry) -> URL {
-    Paths.launch.appendingPathComponent("\(entry.id.uuidString).tty")
-}
-
+/// Synchronous adapter for --open-shell. The app uses Recovery.open asynchronously.
 @discardableResult
 func reopen(_ entry: Entry) -> Bool {
-    let file = Paths.launch.appendingPathComponent("\(entry.id.uuidString).command")
-    do {
-        try launchScript(for: entry).write(to: file, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-    } catch {
-        return false
+    var confirmed: Bool?
+    Recovery.open([entry], markHistory: false) { confirmed = $0.confirmed == 1 }
+    let deadline = Date().addingTimeInterval(25)
+    while confirmed == nil && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
-    let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-    let config = NSWorkspace.OpenConfiguration()
-    try? FileManager.default.removeItem(at: ttyReportFile(for: entry))
-    NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: config)
-    if let saved = entry.bounds, isOnScreen(saved) {
-        Placement.place(reportFile: ttyReportFile(for: entry), saved: saved)
-    }
-    return true
+    return confirmed == true
 }
 
 // MARK: - Updating Claude Code

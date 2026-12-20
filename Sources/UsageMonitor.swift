@@ -2,22 +2,75 @@ import AppKit
 
 /// Owns the menu's quota snapshots. Only the selected providers are polled.
 final class UsageMonitor: ObservableObject {
-    @Published private(set) var enabled = UsageProvider.allCases.filter { $0.enabled }
+    @Published private(set) var enabled: [UsageProvider]
+    @Published private(set) var hidden: Set<UsageProvider>
     @Published private(set) var readings: [UsageProvider: UsageReading] = [:]
     @Published private(set) var busy: Set<UsageProvider> = []
-    @Published private(set) var lastCheck: Date?
+    @Published private(set) var lastSuccess: [UsageProvider: Date] = [:]
     @Published private(set) var claudeSeconds = 0
-    @Published var selection = MenuBarSelection.load(from: .standard) {
-        didSet { selection.save(to: .standard); changed() }
+    @Published private(set) var codeConnected = false
+    @Published private(set) var codePlan: String?
+    @Published private(set) var labels: [UsageProvider: String] = [:]
+    @Published var selection: MenuBarSelection {
+        didSet { if !isSample { selection.save(to: defaults); changed() } }
+    }
+    private let defaults: UserDefaults
+    private(set) var isSample = false
+    private var hasClaude: Bool {
+        isSample || NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
+    }
+    private var badgeParts: [MenuBarSelection.Part]?
+    private var expired = Set<UsageProvider>()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        // Existing monitors were visible in 0.6. Preserve their settings and pins.
+        enabled = UsageProvider.allCases.filter { $0.monitored(in: defaults) }
+        hidden = Set(UsageProvider.allCases.filter { defaults.bool(forKey: "panelHidden" + $0.key) })
+        selection = MenuBarSelection.load(from: defaults)
+        for p in UsageProvider.allCases {
+            labels[p] = defaults.string(forKey: "plan" + p.key)
+            lastSuccess[p] = defaults.object(forKey: "lastQuota" + p.key) as? Date
+        }
     }
 
-    // Keep setup prompts in Settings. Only show a provider here if there is a
-    // reading or an installed Claude Desktop for local activity tracking.
-    private let hasClaude = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
-    private var isSample = false
-    var displayed: [UsageProvider] {
-        enabled.filter { p in
-            (p == .claude && (hasClaude || isSample)) || readings[p]?.current(at: Date()) != nil
+    var displayed: [UsageProvider] { enabled.filter { !hidden.contains($0) } }
+    var showActivity: Bool { displayed.contains(.claude) && hasClaude && current(.claude) == nil }
+
+    func setVisible(_ p: UsageProvider, _ visible: Bool) {
+        if visible { hidden.remove(p) } else { hidden.insert(p) }
+        if !isSample { defaults.set(!visible, forKey: "panelHidden" + p.key); changed() }
+    }
+
+    func current(_ p: UsageProvider) -> UsageReading? {
+        isSample ? readings[p] : readings[p]?.current(at: Date())
+    }
+
+    enum Status { case off, loading, disconnected, expired, failed, noData, ready }
+
+    func status(_ p: UsageProvider, now: Date = Date()) -> Status {
+        guard enabled.contains(p) else { return .off }
+        if isSample { return readings[p] == nil ? .noData : .ready }
+        if readings[p]?.current(at: now) != nil { return .ready }
+        if busy.contains(p) { return .loading }
+        if p == .cursor && !CursorUsage.shared.connected { return .disconnected }
+        if p == .claudeCode && !codeConnected { return .disconnected }
+        if expired.contains(p) || readings[p] != nil ||
+            lastSuccess[p].map({ now.timeIntervalSince($0) > 900 }) == true { return .expired }
+        return lastSuccess[p] != nil || p == .codex || p == .gemini || p == .cursor ? .failed : .noData
+    }
+
+    func message(_ p: UsageProvider) -> String {
+        switch status(p) {
+        case .off: return L("Off", "未启用")
+        case .loading: return L("Checking…", "查询中…")
+        case .expired: return L("Reading expired", "读数已过期")
+        case .disconnected:
+            return p == .claudeCode ? L("Status line not connected", "尚未连接本机状态行") : L("Not connected", "未连接")
+        case .failed: return L("Refresh failed", "刷新失败")
+        case .ready: return L("Available", "可用")
+        case .noData:
+            return p == .claudeCode ? L("No status line quota yet", "状态行暂无额度数据") : L("No quota data", "暂无额度数据")
         }
     }
 
@@ -34,11 +87,12 @@ final class UsageMonitor: ObservableObject {
     private var lastSaved = 0
 
     func start() {
-        tick()
+        guard !isSample, timer == nil else { return }
         let t = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        tick()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke),
                                                          name: NSWorkspace.didWakeNotification, object: nil)
     }
@@ -49,57 +103,81 @@ final class UsageMonitor: ObservableObject {
     }
 
     private func tick() {
+        guard !isSample else { return }
         let now = Date()
         let current = readings.compactMapValues { $0.current(at: now) }
         if current != readings {
+            for p in readings.keys where current[p] == nil { expired.insert(p) }
             readings = current
             nextCheck = .distantPast
             changed()
         }
         if enabled.contains(.claude) { trackClaude(now: now) }
+        if enabled.contains(.claudeCode), !busy.contains(.claudeCode) {
+            let recent = codeConnected ? ClaudeCodeUsage.read()?.current(at: now) : nil
+            if readings[.claudeCode] != recent { record(.claudeCode, recent) }
+        }
         if enabled.contains(.web), !busy.contains(.web) {
             let recent = GeminiWeb.read(now: now)
-            if readings[.web] != recent { readings[.web] = recent; changed() }
+            if readings[.web] != recent { record(.web, recent) }
         }
         if now >= nextCheck { refresh() }
     }
 
     func setEnabled(_ provider: UsageProvider, _ on: Bool) {
-        provider.enabled = on
-        enabled = UsageProvider.allCases.filter { $0.enabled }
+        guard !isSample, enabled.contains(provider) != on else { return }
+        defaults.set(on, forKey: "monitor" + provider.key)
+        enabled = UsageProvider.allCases.filter { $0.monitored(in: defaults) }
         if on {
             if nextCheck == .distantFuture { nextCheck = Date().addingTimeInterval(300) }
             if provider == .claude { trackClaude(now: Date()) }
             refresh(provider)
         } else {
-            setPinned(provider, false)
             pending[provider] = nil
             busy.remove(provider)
             readings[provider] = nil
+            if provider == .claudeCode { codePlan = nil }
             if provider == .claude { saveActivity(); previousActive = nil }
+            if provider == .cursor && !CursorUsage.shared.connected { CursorUsage.shared.cancelSignIn() }
         }
         changed()
     }
 
     func setLabel(_ label: String?, for provider: UsageProvider) {
-        provider.label = label
-        objectWillChange.send()
+        labels[provider] = label
+        guard !isSample else { return }
+        defaults.set(label, forKey: "plan" + provider.key)
         changed()
     }
 
     func label(_ provider: UsageProvider) -> String? {
-        if isSample { return readings[provider]?.plan ?? (provider == .claude ? "Free" : nil) }
-        return provider.label ?? readings[provider]?.plan
+        let reading = current(provider)
+        if provider == .cursor && reading == nil { return nil }
+        if provider == .claudeCode { return labels[provider] ?? codePlan ?? reading?.plan }
+        return labels[provider] ?? reading?.plan
+    }
+
+    func checkCodeConnection() {
+        guard !isSample else { return }
+        codeConnected = ClaudeCodeUsage.connected
+        if !codeConnected && readings[.claudeCode] != nil { record(.claudeCode, nil) }
+    }
+
+    func configureClaudeCode() {
+        guard !isSample else { return }
+        ClaudeCodeUsage.configure()
+        checkCodeConnection()
+        refresh(.claudeCode)
     }
 
     func refresh() {
-        guard !enabled.isEmpty else { nextCheck = .distantFuture; return }
+        guard !isSample, !enabled.isEmpty else { nextCheck = .distantFuture; return }
         nextCheck = Date().addingTimeInterval(300)
         for provider in enabled { refresh(provider) }
     }
 
-    private func refresh(_ provider: UsageProvider) {
-        guard !busy.contains(provider) else { return }
+    func refresh(_ provider: UsageProvider) {
+        guard !isSample, enabled.contains(provider), !busy.contains(provider) else { return }
         if provider == .cursor && !CursorUsage.shared.connected { return }
         let id = begin(provider)
         if provider == .cursor {
@@ -108,8 +186,18 @@ final class UsageMonitor: ObservableObject {
             }
         } else {
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                let reading = UsageParser.read(provider)
-                DispatchQueue.main.async { [weak self] in self?.finish(provider, id, reading) }
+                // An authenticated CLI may report a plan before its status line reports a quota.
+                let plan = provider == .claudeCode ? ClaudeCodeUsage.plan() : nil
+                let connected = provider != .claudeCode || ClaudeCodeUsage.connected
+                let reading = connected ? UsageParser.read(provider)?.current(at: Date()) : nil
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.pending[provider] == id else { return }
+                    if provider == .claudeCode {
+                        self.codePlan = plan
+                        self.codeConnected = connected
+                    }
+                    self.finish(provider, id, reading)
+                }
             }
         }
     }
@@ -125,30 +213,51 @@ final class UsageMonitor: ObservableObject {
         guard pending[provider] == id, enabled.contains(provider) else { return }
         pending[provider] = nil
         busy.remove(provider)
+        record(provider, reading)
+    }
+
+    private func record(_ provider: UsageProvider, _ reading: UsageReading?) {
+        if let reading {
+            expired.remove(provider)
+            lastSuccess[provider] = reading.sampled
+            // --usage is read-only. Only the running menu bar app remembers timestamps.
+            if timer != nil { defaults.set(reading.sampled, forKey: "lastQuota" + provider.key) }
+        }
         readings[provider] = reading
-        lastCheck = Date()
         changed()
     }
 
     func connectCursor() {
-        if !enabled.contains(.cursor) { setEnabled(.cursor, true) }
+        guard !isSample, !busy.contains(.cursor) else { return }
+        let newlyEnabled = !enabled.contains(.cursor)
+        if newlyEnabled {
+            defaults.set(true, forKey: "monitor" + UsageProvider.cursor.key)
+            enabled = UsageProvider.allCases.filter { $0.monitored(in: defaults) }
+        }
         let id = begin(.cursor)
         CursorUsage.shared.connect { [weak self] data in
-            self?.finish(.cursor, id, data.flatMap { UsageParser.cursor($0) })
+            guard let self, self.pending[.cursor] == id else { return }
+            if newlyEnabled && data == nil && !CursorUsage.shared.connected {
+                self.setEnabled(.cursor, false)
+            } else {
+                self.finish(.cursor, id, data.flatMap { UsageParser.cursor($0) })
+            }
         }
     }
 
     func disconnectCursor() {
+        guard !isSample else { return }
+        setEnabled(.cursor, false)
         CursorUsage.shared.disconnect()
-        readings[.cursor] = nil
-        setPinned(.cursor, false)
+        defaults.removeObject(forKey: "lastQuota" + UsageProvider.cursor.key)
+        lastSuccess[.cursor] = nil
+        expired.remove(.cursor)
         changed()
     }
 
     // No input events, window titles or browser activity are collected. Count only consecutive
     // foreground samples, dropping idle time and gaps after sleep or a suspended process.
     private func trackClaude(now: Date) {
-        let defaults = UserDefaults.standard
         let day = Calendar.current.startOfDay(for: now)
         if today != day {
             today = day
@@ -172,8 +281,8 @@ final class UsageMonitor: ObservableObject {
     }
 
     func saveActivity() {
-        guard lastSaved != claudeSeconds else { return }
-        UserDefaults.standard.set(["day": today, "seconds": claudeSeconds], forKey: "claudeForeground")
+        guard !isSample, lastSaved != claudeSeconds else { return }
+        defaults.set(["day": today, "seconds": claudeSeconds], forKey: "claudeForeground")
         lastSaved = claudeSeconds
     }
 
@@ -183,32 +292,47 @@ final class UsageMonitor: ObservableObject {
         return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
     }
 
-    func badge(waiting: Int) -> String {
-        selection.title(enabled: enabled, readings: readings, waiting: waiting)
-    }
-
-    func fallback(_ p: UsageProvider) -> String {
-        if busy.contains(p) { return L("Checking…", "正在查询…") }
-        switch p {
-        case .cursor:
-            return CursorUsage.shared.connected ? L("Reconnect Cursor", "重新连接 Cursor") : L("Connect Cursor", "连接 Cursor")
-        case .claude:
-            return L("Today · \(duration) active", "今日前台使用 \(duration)")
-        case .codex: return L("Check Codex sign-in", "请检查 Codex 登录状态")
-        case .web: return L("Connect Chrome…", "连接 Chrome…")
-        case .gemini: return L("Check Antigravity sign-in", "请检查 Antigravity 登录状态")
+    func applyBadge(waiting: Int, to item: NSStatusItem) {
+        guard !isSample, let button = item.button else { return }
+        let parts = selection.parts(enabled: enabled, readings: readings, waiting: waiting)
+        guard parts != badgeParts else { return }
+        badgeParts = parts
+        let result = NSMutableAttributedString()
+        func append(_ text: String) {
+            result.append(NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            ]))
         }
+        for part in parts {
+            if result.length > 0 { append("  ") }
+            if let symbol = part.symbol {
+                if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: part.provider?.name ?? L("Waiting", "待处理")) {
+                    image.isTemplate = true
+                    let attachment = NSTextAttachment()
+                    attachment.image = image
+                    attachment.bounds = NSRect(x: 0, y: -2, width: 14, height: 13)
+                    result.append(NSAttributedString(attachment: attachment))
+                    append(" ")
+                } else {
+                    append((part.provider?.name ?? L("Waiting", "待处理")) + " ")
+                }
+            }
+            append(part.value)
+        }
+        button.attributedTitle = result
+        button.imagePosition = parts.isEmpty ? .imageOnly : .imageLeft
+        item.length = parts.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
     }
 
     var toolTip: String {
-        let visible = displayed
+        let visible = enabled.filter { !hidden.contains($0) || selection.providers.contains($0) }
         guard !visible.isEmpty else { return "" }
         var lines = [L("AI usage · remaining", "AI 用量 · 剩余额度")]
         for p in visible {
             let name = p.source + (label(p).map { " (\($0))" } ?? "")
-            let detail = readings[p]?.current(at: Date())?.windows.map { w in
+            let detail = current(p)?.windows.map { w in
                 "\(w.label) \(w.percent)" + (w.reset == nil ? "" : " ↻ \(w.resetText)")
-            }.joined(separator: "  ") ?? fallback(p)
+            }.joined(separator: "  ") ?? message(p)
             lines.append("\(name)   \(detail)")
         }
         return lines.joined(separator: "\n")
@@ -217,14 +341,23 @@ final class UsageMonitor: ObservableObject {
     /// Used only by --render-panel. The --sample variant is fully offline.
     func preview(sample: Bool) {
         isSample = sample
-        if sample { enabled = [.codex, .claude, .web, .gemini] }
+        if sample {
+            enabled = [.codex, .web, .gemini, .claude]
+            selection = MenuBarSelection()
+            labels = [.claude: "Free"]
+            codePlan = nil
+            codeConnected = false
+            hidden = []
+            readings = [:]
+            lastSuccess = [:]
+        }
         let now = Date()
         let short = now.addingTimeInterval(5400), week = now.addingTimeInterval(302400)
         for p in enabled {
             if sample {
                 switch p {
                 case .claude: claudeSeconds = 1320
-                case .cursor: break
+                case .cursor, .claudeCode: break
                 case .codex: readings[p] = UsageReading(plan: "Pro", sampled: now, windows: [
                     UsageWindow(label: "7d", remaining: 63, reset: week)])
                 case .web: readings[p] = UsageReading(plan: "Pro", sampled: now, windows: [
@@ -238,6 +371,23 @@ final class UsageMonitor: ObservableObject {
                 readings[p] = UsageParser.read(p)
             }
         }
-        lastCheck = now
+        lastSuccess = readings.mapValues(\.sampled)
+    }
+}
+
+extension UsageParser {
+    static func read(_ provider: UsageProvider) -> UsageReading? {
+        switch provider {
+        case .web: return GeminiWeb.read()
+        case .cursor: return nil // Cursor's interactive WebKit session runs on the main thread.
+        case .codex: return UsageCLI.codex().flatMap { codex($0) }
+        case .gemini: return UsageCLI.gemini().flatMap { gemini($0) }
+        case .claudeCode: return ClaudeCodeUsage.read()
+        case .claude:
+            let url = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+            return claude(data)
+        }
     }
 }

@@ -1,13 +1,28 @@
 import Foundation
 
 enum UsageProvider: String, CaseIterable, Codable {
-    case codex = "Codex", claude = "Claude", web = "Gemini Web", gemini = "Gemini", cursor = "Cursor"
+    case codex = "Codex", claudeCode = "Claude Code", claude = "Claude"
+    case web = "Gemini Web", gemini = "Gemini", cursor = "Cursor"
 
-    var title: String {
+    var name: String {
         switch self {
-        case .codex: return "ChatGPT"
-        case .web, .gemini: return "Gemini"
-        default: return rawValue
+        case .codex: return "Codex"
+        case .claudeCode: return "Claude Code"
+        case .claude: return L("Claude Desktop", "Claude 桌面版")
+        case .web: return L("Gemini Web", "Gemini 网页版")
+        case .gemini: return "Antigravity"
+        case .cursor: return "Cursor"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .codex: return "chevron.left.forwardslash.chevron.right"
+        case .claudeCode: return "terminal"
+        case .claude: return "asterisk"
+        case .web: return "globe"
+        case .gemini: return "paperplane"
+        case .cursor: return "cursorarrow"
         }
     }
 
@@ -15,6 +30,7 @@ enum UsageProvider: String, CaseIterable, Codable {
         switch self {
         case .codex: return "ChatGPT · Codex"
         case .cursor: return "Cursor"
+        case .claudeCode: return "Claude Code"
         case .claude: return "Claude Desktop"
         case .web: return "Gemini · Web"
         case .gemini: return "Gemini · Antigravity"
@@ -25,25 +41,24 @@ enum UsageProvider: String, CaseIterable, Codable {
         let address: String
         switch self {
         case .codex: address = "https://chatgpt.com/codex/settings/usage"
-        case .claude: address = "https://claude.ai/settings/usage"
+        case .claude, .claudeCode: address = "https://claude.ai/settings/usage"
         case .web, .gemini: address = "https://gemini.google.com/usage"
         case .cursor: address = "https://cursor.com/dashboard/spending"
         }
         return URL(string: address)!
     }
 
-    private var key: String { self == .web ? "GeminiWeb" : rawValue }
-
-    var enabled: Bool {
-        get { UserDefaults.standard.bool(forKey: "monitor" + key) }
-        nonmutating set { UserDefaults.standard.set(newValue, forKey: "monitor" + key) }
+    var key: String {
+        switch self {
+        case .web: return "GeminiWeb"
+        case .claudeCode: return "ClaudeCode"
+        default: return rawValue
+        }
     }
 
-    // A user's display preference is separate from the provider's internal tier code.
-    var label: String? {
-        get { UserDefaults.standard.string(forKey: "plan" + key) }
-        nonmutating set { UserDefaults.standard.set(newValue, forKey: "plan" + key) }
-    }
+    var enabled: Bool { monitored(in: .standard) }
+
+    func monitored(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: "monitor" + key) }
 }
 
 struct UsageWindow: Codable, Equatable {
@@ -90,14 +105,27 @@ struct MenuBarSelection: Equatable {
 
     var iconOnly: Bool { providers.isEmpty && !showWaiting }
 
-    func title(enabled: [UsageProvider], readings: [UsageProvider: UsageReading],
-               waiting: Int, now: Date = Date()) -> String {
-        var items = [String]()
-        if showWaiting && waiting > 0 { items.append(String(waiting)) }
-        for provider in enabled where providers.contains(provider) {
-            if let value = readings[provider]?.current(at: now)?.lowest?.percent { items.append(value) }
+    struct Part: Equatable {
+        let provider: UsageProvider? // nil is the waiting count.
+        let value: String
+        let identified: Bool
+        var symbol: String? { identified ? provider?.symbol ?? "bell" : nil }
+    }
+
+    func parts(enabled: [UsageProvider], readings: [UsageProvider: UsageReading],
+               waiting: Int, now: Date = Date()) -> [Part] {
+        // Keep every symbol stable even if another pinned source drops offline.
+        let identify = providers.count + (showWaiting ? 1 : 0) > 1
+        var items: [Part] = []
+        if showWaiting && waiting > 0 {
+            items.append(Part(provider: nil, value: String(waiting), identified: identify))
         }
-        return items.joined(separator: " · ")
+        for provider in enabled where providers.contains(provider) {
+            if let value = readings[provider]?.current(at: now)?.lowest?.percent {
+                items.append(Part(provider: provider, value: value, identified: identify))
+            }
+        }
+        return items
     }
 
     static func load(from preferences: UserDefaults) -> Self {
@@ -199,19 +227,5 @@ enum UsageParser {
                        window("API", used: pool["apiPercentUsed"], reset: reset)].compactMap { $0 }
         if windows.isEmpty, let total = window("Total", used: pool["totalPercentUsed"], reset: reset) { windows = [total] }
         return UsageReading(plan: plan(root["membershipType"]), sampled: now, windows: windows).current(at: now)
-    }
-
-    static func read(_ provider: UsageProvider) -> UsageReading? {
-        switch provider {
-        case .web: return GeminiWeb.read()
-        case .cursor: return nil // Cursor's interactive WebKit session runs on the main thread.
-        case .codex: return UsageCLI.codex().flatMap { codex($0) }
-        case .gemini: return UsageCLI.gemini().flatMap { gemini($0) }
-        case .claude:
-            let url = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-            return claude(data)
-        }
     }
 }
