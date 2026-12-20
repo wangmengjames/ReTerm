@@ -71,9 +71,20 @@ func setWindowBounds(tty: String, bounds: [Int]) {
             repeat with w in windows
                 try
                     if (count of tabs of w) is 1 and (tty of tab 1 of w) is "/dev/\(tty)" then
-                        set bounds of w to {\(bounds.map(String.init).joined(separator: ", "))}
-                        -- Terminal may clamp the origin while resizing on another display.
-                        if (position of w) is not {\(bounds[0]), \(bounds[1])} then set position of w to {\(bounds[0]), \(bounds[1])}
+                        set wanted to {\(bounds.map(String.init).joined(separator: ", "))}
+                        set bounds of w to wanted
+                        -- A newly moved window can still be using its previous display's origin.
+                        -- Measure in the same coordinate system used by windowBounds().
+                        set actual to bounds of w
+                        if (item 1 of actual) is not (item 1 of wanted) or (item 2 of actual) is not (item 2 of wanted) then
+                            set bounds of w to wanted
+                            set actual to bounds of w
+                            set dx to (item 1 of wanted) - (item 1 of actual)
+                            set dy to (item 2 of wanted) - (item 2 of actual)
+                            if dx is not 0 or dy is not 0 then
+                                set bounds of w to {(item 1 of wanted) + dx, (item 2 of wanted) + dy, (item 3 of wanted) + dx, (item 4 of wanted) + dy}
+                            end if
+                        end if
                     end if
                 end try
             end repeat
