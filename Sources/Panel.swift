@@ -18,6 +18,8 @@ enum PanelAction {
     case saveOnly
     case installUpdate
     case checkForUpdates
+    case setupGeminiWeb
+    case connectCursor
     case toggleLaunchAtLogin
     case toggleHideTitles
     case toggleAutoRecord
@@ -27,6 +29,7 @@ enum PanelAction {
 }
 
 final class PanelModel: ObservableObject {
+    let usage = UsageMonitor()
     static let hideTitlesKey = "hideSessionTitles"
 
     @Published var live: [LiveSession] = []
@@ -179,6 +182,8 @@ struct PanelView: View {
             Button(L("Reopen Last Closed  \(HotKey.display)", "重新打开上一个关闭的  \(HotKey.display)")) { model.handle(.reopenLast) }
             Button(L("Search & Manage…", "搜索与管理…")) { model.handle(.manage) }
             Divider()
+            UsageSettings(monitor: model.usage, connect: { model.handle(.connectCursor) },
+                          setupWeb: { model.handle(.setupGeminiWeb) })
             Toggle(L("Remember Sessions I Close Myself", "自动记住我自己关掉的会话"),
                    isOn: Binding(get: { model.autoRecord }, set: { _ in model.handle(.toggleAutoRecord) }))
             Toggle(L("Hide Session Titles", "隐藏会话标题"),
@@ -209,6 +214,7 @@ struct PanelView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 2) {
+            UsageSection(monitor: model.usage)
             SectionTitle(text: model.live.isEmpty ? L("Running", "正在运行")
                          : L("Running (\(model.live.count))", "正在运行（\(model.live.count)）"))
             if !model.loaded {
@@ -565,6 +571,7 @@ private struct ContentHeight: PreferenceKey {
 func renderPanel(to path: String, dark: Bool, sample: Bool) -> Bool {
     let model = PanelModel()
     model.isSnapshot = true
+    model.usage.preview(sample: sample)
     model.loaded = true
     if sample {
         let now = Date()

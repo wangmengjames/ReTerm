@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "ReTerm – Gemini web usage",
+  "version": "0.6.1",
+  "minimum_chrome_version": "121",
+  "description": "Click to send Gemini usage to ReTerm on this Mac and refresh in a temporary background tab every five minutes. Click again to stop.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAts4hDQ5bFfNRJr2P8I5TMKDUXOsoW5SOTH+aAgMSc0S8RNzKT/GO/eWZrhVT2/a82L7hzLgDkMFxm7qAbRsaFlutRMtLYpD2l/5x9ABqkt551q3aZT8rAo1tCVFzeUsjgeZdKKuKRypCDXXNHCTlaXUyrT5CQEQB6WZIMNY5nt2nuJHBU5DGyngknfotB8g6ZgPWviknXXGfq7gNz+8NBqFP6zrRfFpyUApsuIzGWeTE9Yrz4gXysfrPvscu/PoNJzQJ5FRITGWH5yt12PwqnLlxkAsmT1S5Nv8NUbgF0mDQjaeGk8jsL5JgZk6i+HcLXxJ5CoJpF89ACG//cXuyxwIDAQAB",
+  "incognito": "not_allowed",
+  "permissions": [
+    "alarms",
+    "storage",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "Click to enable Gemini usage in ReTerm (background tab every 5 minutes)"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/usage"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
