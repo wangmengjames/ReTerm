@@ -17,6 +17,7 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Regenerate with: xcrun actool Resources/Assets.xcassets --compile Resources --platform macosx \
 #   --minimum-deployment-target 13.0 --app-icon AppIcon --output-partial-info-plist /dev/null
 cp Resources/Assets.car "$APP/Contents/Resources/Assets.car"
+ditto GeminiBridge "$APP/Contents/Resources/GeminiBridge"
 for arch in arm64 x86_64; do
     swiftc -swift-version 5 -O -target "$arch-apple-macos13.0" -o "build/ReTerm-$arch" Sources/*.swift
 done

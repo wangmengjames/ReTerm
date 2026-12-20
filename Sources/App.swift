@@ -11,10 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var panelTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "arrow.uturn.backward.square", accessibilityDescription: "ReTerm")
-            button.imagePosition = .imageLeft
+            button.imagePosition = .imageOnly
+            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             button.target = self
             button.action = #selector(togglePanel(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -34,8 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ManageWindowController.shared.hideTitles = { [weak self] in self?.model.hideTitles ?? false }
         Tracker.shared.onRecorded = { [weak self] in self?.model.reload() }
         Tracker.shared.start()
+        model.usage.changed = { [weak self] in self?.refreshBadge() }
+        model.usage.start()
 
-        // The count of Claude sessions that need you, next to the icon. Reading a few small files, so often is fine.
+        // Keep the tooltip and any selected counters current.
         refreshBadge()
         let badge = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.refreshBadge() }
         RunLoop.main.add(badge, forMode: .common)
@@ -46,6 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             self?.checkQuietlyIfDue()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { model.usage.saveActivity() }
+
+    // Opening ReTerm again from Spotlight or Finder also brings up the panel.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard statusItem != nil, !popover.isShown, !flag else { return true }
+        togglePanel(nil)
+        return true
     }
 
     // MARK: Panel
@@ -110,6 +122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .checkForUpdates:
             closePanel()
             checkForUpdates()
+        case .setupGeminiWeb:
+            closePanel()
+            setupGeminiWeb()
+        case .connectCursor:
+            closePanel()
+            model.usage.connectCursor()
         case .toggleLaunchAtLogin:
             toggleLogin()
         case .toggleHideTitles:
@@ -138,11 +156,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func refreshBadge() {
         let waiting = waitingSessionCount()
         guard let button = statusItem.button else { return }
-        let title = waiting > 0 ? "\(waiting)" : ""
-        if button.title != title { button.title = title }
-        button.toolTip = waiting == 0 ? "ReTerm"
+        let title = model.usage.badge(waiting: waiting)
+        if button.title != title {
+            button.title = title
+            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeft
+            statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        }
+        let sessions = waiting == 0 ? "ReTerm"
             : L("ReTerm: \(waiting) Claude session\(waiting == 1 ? " needs" : "s need") you",
                 "ReTerm：\(waiting) 个 Claude 会话需要你处理")
+        let tip = [sessions, model.usage.toolTip].filter { !$0.isEmpty }.joined(separator: "\n")
+        if button.toolTip != tip { button.toolTip = tip }
+    }
+
+    private func setupGeminiWeb() {
+        let alert = NSAlert()
+        alert.messageText = L("Gemini web usage", "Gemini 网页版用量")
+        alert.informativeText = L(
+            "Load the GeminiBridge folder in Chrome → Extensions → Developer mode → Load unpacked. Click the extension to start or stop five-minute checks. It opens the usage page in a temporary background tab and sends only the readings to ReTerm.",
+            "在 Chrome 的扩展程序页面开启开发者模式，点「加载已解压的扩展程序」，选择 GeminiBridge 文件夹。点击扩展图标开始或停止每 5 分钟一次的检查。它会在临时后台标签页打开用量页，只向 ReTerm 发送额度和重置时间。")
+        alert.addButton(withTitle: L("Set Up & Show Folder", "设置并显示文件夹"))
+        alert.addButton(withTitle: L("Open Usage Page", "打开用量页"))
+        alert.addButton(withTitle: L("Cancel", "取消"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            guard let exe = Bundle.main.executablePath, let dir = Bundle.main.resourceURL?.appendingPathComponent("GeminiBridge") else { return }
+            do {
+                let installed = try GeminiWeb.install(from: dir, executable: exe)
+                if !model.usage.enabled.contains(.web) { model.usage.setEnabled(.web, true) }
+                NSWorkspace.shared.activateFileViewerSelecting([installed])
+            } catch {
+                inform(L("Could not set up Chrome", "无法设置 Chrome"), error.localizedDescription)
+            }
+        case .alertSecondButtonReturn: NSWorkspace.shared.open(UsageProvider.web.dashboard)
+        default: break
+        }
     }
 
     // MARK: Live sessions

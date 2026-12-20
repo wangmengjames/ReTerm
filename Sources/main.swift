@@ -2,6 +2,11 @@ import AppKit
 
 let args = CommandLine.arguments
 
+if args.count > 1 && args[1] == GeminiWeb.origin {
+    GeminiWeb.receive()
+    exit(0)
+}
+
 func printJSON<T: Encodable>(_ value: T) {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -9,6 +14,24 @@ func printJSON<T: Encodable>(_ value: T) {
     if let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) {
         print(text)
     }
+}
+
+if args.contains("--usage") {
+    // The same read-only queries as Refresh in the panel, without starting the Terminal tracker.
+    _ = NSApplication.shared
+    let monitor = UsageMonitor()
+    monitor.refresh()
+    let deadline = Date().addingTimeInterval(22)
+    while !monitor.busy.isEmpty && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    struct Summary: Encodable {
+        let source: String
+        let planLabel: String?
+        let reading: UsageReading?
+    }
+    printJSON(monitor.enabled.map { Summary(source: $0.source, planLabel: monitor.label($0), reading: monitor.readings[$0]) })
+    exit(0)
 }
 
 if args.contains("--list") {
