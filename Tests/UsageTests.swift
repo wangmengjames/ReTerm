@@ -13,6 +13,9 @@ enum UsageTests {
         cursor()
         geminiWeb()
         menuBar()
+        monitorPreferences()
+        independentClaudeSources()
+        claudeStatusLine()
         for parse in [UsageParser.codex, UsageParser.gemini, UsageParser.claude, UsageParser.cursor] {
             for invalid in ["{", "null", "[]", "{}"] {
                 precondition(parse(json(invalid), now) == nil)
@@ -22,6 +25,25 @@ enum UsageTests {
             precondition(UsageWindow(label: "5h", remaining: left, reset: nil).percent == text)
         }
         print("Usage parser tests passed")
+    }
+
+    static func claudeStatusLine() {
+        let test = json(#"{"session_id":"not-saved","rate_limits":{"five_hour":{"used_percentage":24.5,"resets_at":1704067400},"seven_day":{"used_percentage":43}}}"#)
+        let result = ClaudeCodeUsage.parse(test, at: now)
+        precondition(result?.windows.map(\.remaining) == [75.5, 57])
+        precondition(result?.current(at: now.addingTimeInterval(201))?.windows.count == 1)
+        precondition(result?.current(at: now.addingTimeInterval(901)) == nil)
+        precondition(ClaudeCodeUsage.parse(json(#"{"context_window":{"used_percentage":12}}"#), at: now) == nil)
+        precondition(ClaudeCodeUsage.parse(json(#"{"rate_limits":{"five_hour":{"used_percentage":101}}}"#), at: now) == nil)
+        for original in ["{}", #"{"flag":true,"statusLine":{"type":"command","command":"cat | (sed -n '1p')","refreshInterval":2}}"#] {
+            let exe = "/tmp/a 'quoted' application"
+            let wrapped = try! ClaudeCodeUsage.updated(json(original), executable: exe, disconnect: false)
+            let plain = try! ClaudeCodeUsage.updated(wrapped, executable: exe, disconnect: true)
+            let before = try! JSONSerialization.jsonObject(with: json(original)) as! NSDictionary
+            let after = try! JSONSerialization.jsonObject(with: plain) as! NSDictionary
+            precondition(before == after)
+            precondition((try? ClaudeCodeUsage.updated(wrapped, executable: exe, disconnect: false)) == nil)
+        }
     }
 
     static func menuBar() {
@@ -36,24 +58,93 @@ enum UsageTests {
             .web: UsageReading(plan: "Pro", sampled: now, windows: [
                 UsageWindow(label: "5h", remaining: 100, reset: nil),
                 UsageWindow(label: "7d", remaining: 99, reset: nil)])]
-        func title(_ enabled: [UsageProvider] = UsageProvider.allCases, after seconds: Double = 0) -> String {
-            selection.title(enabled: enabled, readings: readings, waiting: 2, now: now.addingTimeInterval(seconds))
+        func parts(_ enabled: [UsageProvider] = UsageProvider.allCases, after seconds: Double = 0) -> [MenuBarSelection.Part] {
+            selection.parts(enabled: enabled, readings: readings, waiting: 2, now: now.addingTimeInterval(seconds))
         }
-        precondition(selection.iconOnly && title().isEmpty)
+        precondition(selection.iconOnly && parts().isEmpty)
         selection.providers = [.cursor, .claude]
-        precondition(title().isEmpty)
-        selection.providers.insert(.web)
-        precondition(title() == "99%")
+        precondition(parts().isEmpty)
+        selection.providers = [.web]
+        precondition(parts().first?.symbol == nil && parts().first?.value == "99%")
         selection.providers.insert(.codex)
-        precondition(title() == "62% · 99%" && title([.codex]) == "62%")
-        precondition(title(after: 901).isEmpty)
+        precondition(parts().map(\.value) == ["62%", "99%"])
+        precondition(parts().compactMap(\.provider) == [.codex, .web])
+        precondition(parts([.codex]).first?.symbol == UsageProvider.codex.symbol)
+        precondition(parts([.web]).first?.symbol == UsageProvider.web.symbol)
+        precondition(Set(UsageProvider.allCases.map(\.symbol)).count == UsageProvider.allCases.count)
+        precondition(parts(after: 901).isEmpty)
         selection.showWaiting = true
-        precondition(title() == "2 · 62% · 99%")
+        precondition(parts().map(\.value) == ["2", "62%", "99%"])
+        precondition(parts().first?.symbol == "bell")
         selection.save(to: prefs)
         precondition(MenuBarSelection.load(from: prefs) == selection)
         MenuBarSelection().save(to: prefs)
         selection = MenuBarSelection.load(from: prefs)
-        precondition(selection.iconOnly && title().isEmpty)
+        precondition(selection.iconOnly && parts().isEmpty)
+    }
+
+    static func monitorPreferences() {
+        let key = "ReTerm.MonitorTest." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: key)!
+        defer { prefs.removePersistentDomain(forName: key) }
+        let fresh = UsageMonitor(defaults: prefs)
+        precondition(fresh.enabled.isEmpty && fresh.displayed.isEmpty && fresh.selection.iconOnly)
+        prefs.set(true, forKey: "monitorCodex")
+        prefs.set(true, forKey: "monitorGeminiWeb")
+        prefs.set("Pro", forKey: "planCodex")
+        prefs.set("Pro", forKey: "planCursor")
+        prefs.set(now, forKey: "lastQuotaCodex")
+        prefs.set(["Codex"], forKey: "menuBarUsageProviders")
+        let monitor = UsageMonitor(defaults: prefs)
+        precondition(monitor.displayed == [.codex, .web] && monitor.selection.providers == [.codex])
+        precondition(monitor.label(.codex) == "Pro" && monitor.label(.cursor) == nil)
+        precondition(monitor.status(.web, now: now) == .noData && monitor.status(.cursor, now: now) == .off)
+        precondition(monitor.status(.codex, now: now) == .failed)
+        precondition(monitor.status(.codex, now: now.addingTimeInterval(901)) == .expired)
+        monitor.setVisible(.codex, false)
+        precondition(monitor.enabled.contains(.codex) && monitor.selection.providers == [.codex])
+        monitor.setPinned(.web, true)
+        let next = UsageMonitor(defaults: prefs)
+        precondition(next.displayed == [.web] && next.selection.providers == [.web, .codex])
+        next.setEnabled(.web, false)
+        precondition(next.enabled == [.codex] && next.displayed.isEmpty)
+        precondition(next.selection.providers == [.web, .codex])
+        next.preview(sample: true)
+        precondition(next.selection.iconOnly && next.current(.codex)?.lowest?.percent == "63%")
+        next.setVisible(.codex, true)
+        next.setPinned(.web, false)
+        next.setLabel("Plus", for: .codex)
+        next.refresh()
+        next.saveActivity()
+        let original = UsageMonitor(defaults: prefs)
+        precondition(original.enabled == [.codex] && original.displayed.isEmpty)
+        precondition(original.label(.codex) == "Pro" && original.selection.providers == [.web, .codex])
+        precondition(prefs.object(forKey: "claudeForeground") == nil)
+    }
+
+    static func independentClaudeSources() {
+        let key = "ReTerm.ClaudeTest." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: key)!
+        defer { prefs.removePersistentDomain(forName: key) }
+        prefs.set(true, forKey: "monitorClaude")
+        prefs.set("Free", forKey: "planClaude")
+        let desktop = UsageMonitor(defaults: prefs)
+        precondition(desktop.enabled == [.claude] && desktop.label(.claudeCode) == nil)
+        prefs.set(true, forKey: "monitorClaudeCode")
+        let both = UsageMonitor(defaults: prefs)
+        precondition(both.enabled == [.claudeCode, .claude])
+        both.setLabel("Max", for: .claudeCode)
+        both.setPinned(.claudeCode, true)
+        both.setVisible(.claude, false)
+        let next = UsageMonitor(defaults: prefs)
+        precondition(next.displayed == [.claudeCode] && next.selection.providers == [.claudeCode])
+        precondition(next.label(.claudeCode) == "Max" && next.label(.claude) == "Free")
+        next.setLabel(nil, for: .claudeCode)
+        precondition(next.label(.claudeCode) == nil && next.label(.claude) == "Free")
+        let reading = UsageReading(plan: "Free", sampled: now, windows: [
+            UsageWindow(label: "5h", remaining: 54, reset: nil)])
+        let items = next.selection.parts(enabled: next.enabled, readings: [.claude: reading], waiting: 0, now: now)
+        precondition(items.isEmpty)
     }
 
     static func codex() {

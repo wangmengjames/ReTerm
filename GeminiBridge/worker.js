@@ -2,6 +2,8 @@ const page = "https://gemini.google.com/usage";
 const alarm = "reterm-gemini";
 const host = "io.github.reterm.gemini";
 let owned = null;
+const chinese = chrome.i18n.getUILanguage().toLowerCase().startsWith("zh");
+const localize = (en, zh) => chinese ? zh : en;
 
 // Serialize toolbar clicks, alarm ticks and page results so a late reply cannot
 // restart a stopped monitor. No tab is opened until the first explicit click.
@@ -19,11 +21,29 @@ async function setMode(mode) {
     await chrome.storage.local.set({ mode });
     if (!on) await chrome.alarms.clear(alarm);
     else if (!await chrome.alarms.get(alarm)) await chrome.alarms.create(alarm, { periodInMinutes: 5 });
-    await chrome.action.setBadgeBackgroundColor({ color: on ? "#147153" : "#AD4B17" });
-    await chrome.action.setBadgeText({ text: on ? "ON" : mode === "error" ? "!" : "" });
-    await chrome.action.setTitle({ title: on ? "Click to stop Gemini usage reports to ReTerm"
-        : mode === "error" ? "Paused. Check the Gemini tab, English usage page and ReTerm. Click to retry."
-        : "Click to enable Gemini usage in ReTerm (background tab every 5 minutes)" });
+    if (!on) await chrome.storage.session.remove("failures");
+    await showStatus(mode);
+}
+
+async function showStatus(mode) {
+    const statuses = {
+        on: ["ON", localize("Click to stop Gemini usage reports to ReTerm", "点击停止将 Gemini 用量发送到 ReTerm")],
+        retry: ["…", localize("Reading unavailable. Retrying in five minutes. Click to stop.", "暂时无法读取，将在 5 分钟后重试。点击停止。")],
+        error: ["!", localize("Paused. Check the Gemini tab, sign-in and ReTerm. Click to retry.", "已暂停。请检查 Gemini 标签页、登录状态和 ReTerm，点击重试。")],
+        off: ["", localize("Click to enable Gemini usage in ReTerm (background tab every 5 minutes)", "点击启用 Gemini 用量监控，每 5 分钟打开一次后台标签页")]
+    };
+    const [text, title] = statuses[mode] || statuses.off;
+    await chrome.action.setBadgeBackgroundColor({ color: mode === "on" ? "#147153" : "#AD4B17" });
+    await chrome.action.setBadgeText({ text });
+    await chrome.action.setTitle({ title });
+}
+
+// Only retry when the tab was safely closed. Never pile up sign-in or moved tabs.
+async function failed(closed) {
+    const failures = ((await chrome.storage.session.get("failures")).failures || 0) + 1;
+    if (!closed || failures >= 3) return setMode("error");
+    await chrome.storage.session.set({ failures });
+    await showStatus("retry");
 }
 
 function watch(tab) {
@@ -37,8 +57,8 @@ function watch(tab) {
     const timer = setTimeout(() => enqueue(async () => {
         if (owned !== check) return;
         // A redirect or blocked content script must not create a new tab every five minutes.
-        await release(check);
-        if (await enabled()) await setMode("error");
+        const closed = await release(check);
+        if (await enabled()) await failed(closed);
     }), 22000);
     check.stop = () => {
         clearTimeout(timer);
@@ -90,7 +110,7 @@ function clean(message) {
     for (const label of ["5h", "7d"]) {
         const row = message.windows[windows.length];
         if (row?.label !== label || !Number.isInteger(row.used) || row.used < 0 || row.used > 100 ||
-            typeof row.reset !== "string" || !validReset(row.reset)) return null;
+            (row.reset != null && (typeof row.reset !== "string" || !validReset(row.reset)))) return null;
         windows.push({ label, used: row.used, reset: row.reset });
     }
     return { type: "gemini-web", windows };
@@ -112,25 +132,30 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         if (!await enabled()) return;
         const report = clean(message);
         if (!report) {
-            if (automatic) await setMode("error");
+            if (automatic) await failed(closed);
             return;
         }
         const reply = await Promise.race([
-            chrome.runtime.sendNativeMessage(host, report),
+            chrome.runtime.sendNativeMessage(host, report).catch(() => null),
             new Promise(resolve => setTimeout(() => resolve(null), 8000))
         ]);
-        if (reply?.ok === true) await chrome.storage.session.set({ lastOK: Date.now() });
+        if (reply === null) return failed(!automatic || closed);
+        if (reply?.ok === true) {
+            await chrome.storage.session.set({ lastOK: Date.now(), failures: 0 });
+            await showStatus("on");
+        }
         // If tab ownership changed, keep the reading but require a click to resume polling.
         if (reply?.ok !== true || (automatic && !closed)) await setMode("error");
     });
 });
 
-chrome.action.onClicked.addListener(() => enqueue(async () => {
+async function toggle() {
     if (await enabled()) return setMode("off");
     if (!owned) await chrome.storage.session.remove(["lastOK", "pending"]);
     await setMode("on");
     await checkUsage();
-}));
+}
+chrome.action.onClicked.addListener(() => enqueue(toggle));
 chrome.alarms.onAlarm.addListener(event => {
     if (event.name === alarm) enqueue(checkUsage);
 });

@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         cleanLaunchFolder()
 
         HotKey.action = { [weak self] in self?.reopenLastClosed() }
-        HotKey.register()
+        model.shortcutActive = HotKey.register()
         ManageWindowController.shared.onChange = { [weak self] in self?.model.reload() }
         ManageWindowController.shared.hideTitles = { [weak self] in self?.model.hideTitles ?? false }
         Tracker.shared.onRecorded = { [weak self] in self?.model.reload() }
@@ -44,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         RunLoop.main.add(badge, forMode: .common)
         badgeTimer = badge
 
+        // First-time users who have no saved work should immediately see a way in.
+        if !model.dismissedWelcome, !FileManager.default.fileExists(atPath: Paths.history.path),
+           model.usage.enabled.isEmpty, Pins.load().isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                if let self, !self.popover.isShown { self.togglePanel(nil) }
+            }
+        }
         // Quietly look for a new version at most once a day.
         checkQuietlyIfDue()
         updateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
@@ -93,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         switch action {
         case .jump(let session):
             closePanel()
-            jump(to: session)
+            jump(to: session.jump)
         case .finish(let session):
             finish(session)
         case .reopen(let snapshot, let entry):
@@ -101,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .reopenAll(let snapshot):
             reopenAll(snapshot: snapshot)
         case .reopenPin(let entry):
-            if let pinned = Pins.load().first(where: { $0.id == entry }) { reopen(pinned) }
+            if let pinned = Pins.load().first(where: { $0.id == entry }) { restore([pinned], markHistory: false) }
         case .reopenLast:
             closePanel()
             reopenLastClosed()
@@ -111,9 +118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .saveAndClose:
             closePanel()
             saveAndClose()
-        case .updateClaude:
+        case .updateTool(let tool):
             closePanel()
-            updateClaudeAndReopen()
+            update(tool)
+        case .focusTab(let tty):
+            closePanel()
+            if isValidTty(tty) { jump(to: .terminal(app: "Terminal", tty: "/dev/" + tty)) }
         case .saveOnly:
             saveOnly()
         case .installUpdate:
@@ -122,12 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .checkForUpdates:
             closePanel()
             checkForUpdates()
-        case .setupGeminiWeb:
+        case .manageUsage:
             closePanel()
-            setupGeminiWeb()
-        case .connectCursor:
-            closePanel()
-            model.usage.connectCursor()
+            UsageSettingsWindow.shared.show(monitor: model.usage, connect: { [weak self] in
+                self?.model.usage.connectCursor()
+            }, setupWeb: { [weak self] in self?.setupGeminiWeb() })
         case .toggleLaunchAtLogin:
             toggleLogin()
         case .toggleHideTitles:
@@ -145,7 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             model.language = language
             ManageWindowController.shared.languageChanged()
         case .clearHistory:
-            History.save([])
+            closePanel()
+            clearHistory()
         case .quit:
             NSApp.terminate(nil)
         }
@@ -156,12 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func refreshBadge() {
         let waiting = waitingSessionCount()
         guard let button = statusItem.button else { return }
-        let title = model.usage.badge(waiting: waiting)
-        if button.title != title {
-            button.title = title
-            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeft
-            statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
-        }
+        model.usage.applyBadge(waiting: waiting, to: statusItem)
         let sessions = waiting == 0 ? "ReTerm"
             : L("ReTerm: \(waiting) Claude session\(waiting == 1 ? " needs" : "s need") you",
                 "ReTerm：\(waiting) 个 Claude 会话需要你处理")
@@ -173,8 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let alert = NSAlert()
         alert.messageText = L("Gemini web usage", "Gemini 网页版用量")
         alert.informativeText = L(
-            "Load the GeminiBridge folder in Chrome → Extensions → Developer mode → Load unpacked. Click the extension to start or stop five-minute checks. It opens the usage page in a temporary background tab and sends only the readings to ReTerm.",
-            "在 Chrome 的扩展程序页面开启开发者模式，点「加载已解压的扩展程序」，选择 GeminiBridge 文件夹。点击扩展图标开始或停止每 5 分钟一次的检查。它会在临时后台标签页打开用量页，只向 ReTerm 发送额度和重置时间。")
+            "Load the GeminiBridge folder in Chrome → Extensions → Developer mode → Load unpacked. If already installed, reload the extension in Chrome after setup. Click the extension to start or stop five-minute checks. It opens the usage page in a temporary background tab and sends only the readings to ReTerm.",
+            "在 Chrome 的扩展程序页面开启开发者模式，点「加载已解压的扩展程序」，选择 GeminiBridge 文件夹。已安装过的扩展请在设置后重新加载。点击扩展图标开始或停止每 5 分钟一次的检查。它会在临时后台标签页打开用量页，只向 ReTerm 发送额度和重置时间。")
         alert.addButton(withTitle: L("Set Up & Show Folder", "设置并显示文件夹"))
         alert.addButton(withTitle: L("Open Usage Page", "打开用量页"))
         alert.addButton(withTitle: L("Cancel", "取消"))
@@ -195,8 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // MARK: Live sessions
 
-    private func jump(to session: LiveSession) {
-        switch bringForward(session.jump) {
+    private func jump(to target: Jump) {
+        switch bringForward(target) {
         case .done:
             break
         case .automationDenied(let app):
@@ -340,7 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func saveOnly() {
         let entries = withBounds(detectTerminalTabs())
         guard !entries.isEmpty else { return }
-        if !History.add(Snapshot(closed: false, entries: entries)) {
+        if History.add(Snapshot(closed: false, entries: entries)) {
+            model.snapshotSaved = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.model.snapshotSaved = false }
+        } else {
             closePanel()
             NSApp.activate(ignoringOtherApps: true)
             inform(L("The snapshot could not be saved", "没能保存快照"),
@@ -349,32 +357,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func saveAndClose() {
-        let entries = detectTerminalTabs()
-        guard !entries.isEmpty else { return }
-        let claude = entries.filter { $0.kind == "claude" }
-        let busy = claude.filter { ($0.status ?? "idle") != "idle" }
-        let codex = entries.filter { $0.kind == "codex" }.count
-        let shells = entries.count - claude.count - codex
-
+        let available = detectTerminalTabs()
+        guard !available.isEmpty else { return }
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = L("Save and close \(entries.count) Terminal tab\(entries.count == 1 ? "" : "s")?",
-                              "保存并关闭 \(entries.count) 个 Terminal 标签页？")
-        var info = L("\(claude.count) Claude Code session\(claude.count == 1 ? "" : "s"), \(shells) plain shell\(shells == 1 ? "" : "s"). You can reopen each one from ReTerm.",
-                     "\(claude.count) 个 Claude Code 会话，\(shells) 个普通 shell。每一个都能在 ReTerm 里重新打开。")
-        if codex > 0 {
-            info = L("\(codex) Codex session\(codex == 1 ? "" : "s"), ", "\(codex) 个 Codex 会话，") + info
-        }
-        if !busy.isEmpty {
-            info += L("\n\n\(busy.count) Claude session\(busy.count == 1 ? " is" : "s are") still working and will be interrupted:\n",
-                      "\n\n有 \(busy.count) 个 Claude 会话还在工作，会被中断：\n")
-                + busy.map { "• \(model.shown($0.title, cwd: $0.cwd))" }.joined(separator: "\n")
-            alert.alertStyle = .warning
-        }
-        alert.informativeText = info
-        alert.addButton(withTitle: L("Save & Close", "保存并关闭"))
-        alert.addButton(withTitle: L("Cancel", "取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let entries = TerminalReview.choose(available, hidden: model.hideTitles)
+        guard !entries.isEmpty else { return }
 
         // Ask Terminal which windows to close before anything is terminated,
         // so a missing Automation permission stops the whole operation.
@@ -389,94 +376,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
-        guard History.add(Snapshot(closed: true, entries: withBounds(entries))) else {
+        let snapshot = Snapshot(closed: true, entries: withBounds(entries))
+        guard TerminalReview.stillMatches(entries, current: detectTerminalTabs()) else {
+            inform(L("The tabs have changed", "标签页有变化"),
+                   L("Nothing was closed. Review the current tabs and try again.", "没有关闭任何标签页。请重新查看后再试。"))
+            return
+        }
+        guard History.add(snapshot) else {
             inform(L("The snapshot could not be saved", "没能保存快照"), L("Nothing was closed.", "没有关闭任何东西。"))
             return
         }
         Tracker.shared.suppress(sessionIds: entries.compactMap(\.sessionId))
         hangUp(ttys: entries.map(\.tty))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            closeWindows(ids: ids)
+            // Don't close a window that gained an unrelated tab in the meantime.
+            guard !ids.isEmpty, let stillCovered = try? windowIds(coveredBy: entries.map(\.tty)) else { return }
+            closeWindows(ids: stillCovered.filter { ids.contains($0) })
         }
     }
 
-    /// Saves and closes every Terminal tab, runs `claude update`, then opens the same tabs again.
-    private func updateClaudeAndReopen() {
-        guard !model.updatingClaude else { return }
-        let entries = detectTerminalTabs()
-        let claude = entries.filter { $0.kind == "claude" }
-        let busy = claude.filter { ($0.status ?? "idle") != "idle" }
-        let codex = entries.filter { $0.kind == "codex" }.count
-        let shells = entries.count - claude.count - codex
-
+    private func clearHistory() {
+        let count = History.load().reduce(0) { $0 + $1.entries.count }
+        guard count > 0 else { return }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        if entries.isEmpty {
-            alert.messageText = L("Update Claude Code?", "更新 Claude Code？")
-            alert.informativeText = L("No Terminal tabs are open, so ReTerm will only run “claude update”.",
-                                      "现在没有打开的 Terminal 标签页，ReTerm 只会运行“claude update”。")
-        } else {
-            alert.messageText = L("Close \(entries.count) Terminal tab\(entries.count == 1 ? "" : "s"), update Claude Code and reopen \(entries.count == 1 ? "it" : "them")?",
-                                  "关闭 \(entries.count) 个 Terminal 标签页、更新 Claude Code，再重新打开？")
-            var info = L("\(claude.count) Claude Code session\(claude.count == 1 ? "" : "s"), \(shells) plain shell\(shells == 1 ? "" : "s"). ReTerm saves them, closes them, runs “claude update”, then opens each one again; Claude sessions resume where they stopped. Sessions in other apps are left alone.",
-                         "\(claude.count) 个 Claude Code 会话，\(shells) 个普通 shell。ReTerm 会先保存再关闭它们，运行“claude update”，然后逐个重新打开；Claude 会话会从停下的地方继续。其他 App 里的会话不受影响。")
-            if codex > 0 {
-                info = L("\(codex) Codex session\(codex == 1 ? "" : "s"), ", "\(codex) 个 Codex 会话，") + info
-            }
-            if !busy.isEmpty {
-                info += L("\n\n\(busy.count) Claude session\(busy.count == 1 ? " is" : "s are") still working and will be interrupted:\n",
-                          "\n\n有 \(busy.count) 个 Claude 会话还在工作，会被中断：\n")
-                    + busy.map { "• \(model.shown($0.title, cwd: $0.cwd))" }.joined(separator: "\n")
+        alert.alertStyle = .warning
+        alert.messageText = L("Delete all \(count) history entries?", "清空全部 \(count) 条历史记录？")
+        alert.informativeText = L("This cannot be undone. Pinned entries, active tabs and the original AI conversations will be kept.",
+                                  "此操作无法撤销。置顶项目、已打开的标签页和原始 AI 对话都会保留。")
+        alert.addButton(withTitle: L("Cancel", "取消"))
+        alert.addButton(withTitle: L("Clear History", "清空历史")).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        if !History.save([]) {
+            inform(L("Could not clear history", "无法清空历史"), L("Check write access to the ReTerm folder.", "请检查 ReTerm 文件夹的写入权限。"))
+        }
+    }
+
+    // Tool maintenance does not invoke tab detection, window automation or recovery.
+    private func update(_ tool: CommandLineTool) {
+        guard model.updatingTool == nil else { return }
+        model.updatingTool = tool
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let route = tool.locate()
+            DispatchQueue.main.async { [weak self] in self?.offerToolUpdate(tool, route: route) }
+        }
+    }
+
+    private func offerToolUpdate(_ tool: CommandLineTool, route: CommandLineTool.Route) {
+        NSApp.activate(ignoringOtherApps: true)
+        model.updatingTool = nil
+        let alert = NSAlert()
+        alert.messageText = L("Update \(tool.name)?", "更新 \(tool.name)？")
+        switch route {
+        case .missing:
+            inform(L("\(tool.name) CLI not found", "未找到 \(tool.name) 命令行工具"),
+                   L("Install \(tool.rawValue) or check your login shell’s PATH.", "请先安装 \(tool.rawValue)，或检查登录 shell 的 PATH。"))
+        case .unsupported:
+            inform(tool.name, L("This installation does not advertise an update command. Use the original installer or package manager.",
+                                "当前安装版本未提供更新命令，请使用原安装程序或软件包管理器更新。"))
+        case .managed(let app):
+            let name = app.deletingPathExtension().lastPathComponent
+            alert.informativeText = L("This CLI comes with \(name). Check for updates in \(name) to update both together.",
+                                      "此命令行工具由 \(name) 提供。请在 \(name) 中检查更新，一并升级内置工具。")
+            alert.addButton(withTitle: L("Open \(name)", "打开 \(name)"))
+            alert.addButton(withTitle: L("Cancel", "取消"))
+            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(app) }
+        case .standalone(let path):
+            alert.informativeText = L("Run “\(tool.command)” now? ReTerm will leave every Terminal tab open. Save active work first.",
+                                      "现在运行“\(tool.command)”？ReTerm 会保留所有 Terminal 标签页，请先保存正在进行的工作。")
+            if tool == .codex {
+                alert.informativeText += L("\n\nCodex may restart its own server and interrupt active or queued tasks.",
+                                           "\n\nCodex 可能重启自己的后台服务，中断运行中或排队的任务。")
                 alert.alertStyle = .warning
             }
-            alert.informativeText = info
-        }
-        alert.addButton(withTitle: entries.isEmpty ? L("Update", "更新") : L("Close, Update & Reopen", "关闭、更新并重新打开"))
-        alert.addButton(withTitle: L("Cancel", "取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-        var snapshotId: UUID?
-        if !entries.isEmpty {
-            let ids: [Int]
-            do {
-                ids = try windowIds(coveredBy: entries.map(\.tty))
-            } catch CloseError.automationDenied {
-                explainAutomation(app: "Terminal", consequence: L("\n\nNothing was closed or updated.", "\n\n没有关闭或更新任何东西。"))
-                return
-            } catch {
-                inform(L("Could not talk to Terminal", "没能和 Terminal 通信"),
-                       "\(error)" + L("\n\nNothing was closed or updated.", "\n\n没有关闭或更新任何东西。"))
-                return
-            }
-            let snapshot = Snapshot(closed: true, entries: withBounds(entries))
-            guard History.add(snapshot) else {
-                inform(L("The snapshot could not be saved", "没能保存快照"), L("Nothing was closed or updated.", "没有关闭或更新任何东西。"))
-                return
-            }
-            snapshotId = snapshot.id
-            Tracker.shared.suppress(sessionIds: entries.compactMap(\.sessionId))
-            hangUp(ttys: entries.map(\.tty))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { closeWindows(ids: ids) }
-        }
-
-        model.updatingClaude = true
-        // Give the closed sessions a moment to write their last lines before the update starts.
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + (entries.isEmpty ? 0 : 2.5)) { [weak self] in
-            let result = updateClaudeCode()
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.model.updatingClaude = false
-                // Reopen whether or not the update worked: the windows must come back either way.
-                if let snapshotId { self.reopenAll(snapshot: snapshotId) }
-                self.model.reload()
-                if !result.ok {
+            alert.addButton(withTitle: L("Cancel", "取消"))
+            alert.addButton(withTitle: L("Update \(tool.name)", "更新 \(tool.name)"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            model.updatingTool = tool
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let result = tool.install(at: path)
+                DispatchQueue.main.async { [weak self] in
+                    self?.model.updatingTool = nil
                     NSApp.activate(ignoringOtherApps: true)
-                    self.inform(L("Claude Code could not be updated", "没能更新 Claude Code"),
-                                (result.output.isEmpty ? L("“claude update” gave no output.", "“claude update”没有输出。") : result.output)
-                                + (snapshotId == nil ? "" : L("\n\nYour Terminal tabs were reopened on the version you had.", "\n\n你的 Terminal 标签页已经用原来的版本重新打开。")))
-                } else if snapshotId == nil {
-                    NSApp.activate(ignoringOtherApps: true)
-                    self.inform(L("Claude Code \(result.version ?? "") is up to date", "Claude Code \(result.version ?? "") 已是最新"), result.output)
+                    self?.inform(result.ok ? L("\(tool.name) update finished", "\(tool.name) 更新检查完成")
+                                           : L("Could not update \(tool.name)", "\(tool.name) 更新失败"),
+                                 result.message.isEmpty ? L("No tabs were closed.", "未关闭任何标签页。") : result.message)
                 }
             }
         }
@@ -497,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func reopenEntry(snapshot sid: UUID, entry eid: UUID) {
         guard let entry = History.load().first(where: { $0.id == sid })?.entries.first(where: { $0.id == eid }) else { return }
-        if reopen(entry) { History.markReopened(snapshot: sid, entry: eid) }
+        restore([entry])
     }
 
     /// The shortcut: brings back the most recently closed entry that has not been reopened yet.
@@ -508,17 +492,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSSound.beep()
             return
         }
-        if reopen(entry) { History.markReopened(entry: entry.id) }
+        restore([entry])
         model.reload()
     }
 
     private func reopenAll(snapshot sid: UUID) {
         guard let snapshot = History.load().first(where: { $0.id == sid }) else { return }
-        for (index, entry) in snapshot.entries.filter({ !$0.reopened }).enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.4) { [weak self] in
-                if reopen(entry) { History.markReopened(snapshot: sid, entry: entry.id) }
-                self?.model.reload()
-            }
+        restore(snapshot.entries.filter { !$0.reopened })
+    }
+
+    private func restore(_ entries: [Entry], markHistory: Bool = true) {
+        let pending = entries.filter { !model.restoring.contains($0.id) }
+        guard !pending.isEmpty else { return }
+        model.restoring.formUnion(pending.map(\.id))
+        Recovery.open(pending, markHistory: markHistory) { [weak self] report in
+            self?.model.restoring.subtract(pending.map(\.id))
+            self?.model.reload()
+            if report.unverified + report.failed > 0 { self?.closePanel(); report.presentIssues() }
         }
     }
 

@@ -24,7 +24,7 @@ enum UsageCLI {
         guard var cli = Command(paths, ["app-server", "--listen", "stdio://"], interactive: true) else { return nil }
         defer { cli.close() }
         do {
-            try cli.send(#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"reterm","title":"ReTerm","version":"0.6.1"}}}"#)
+            try cli.send(#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"reterm","title":"ReTerm","version":"0.7.0"}}}"#)
             _ = try cli.reply(to: 1)
             try cli.send(#"{"method":"initialized"}"#)
             try cli.send(#"{"id":2,"method":"account/rateLimits/read"}"#)
@@ -44,7 +44,11 @@ enum UsageCLI {
         private var remaining = 1_048_576
 
         init?(_ paths: [String], _ arguments: [String], interactive: Bool = false) {
-            guard let path = paths.map({ ($0 as NSString).expandingTildeInPath })
+            guard let first = paths.first else { return nil }
+            let name = (first as NSString).lastPathComponent
+            let search = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+                .filter { $0.hasPrefix("/") }.map { String($0) + "/" + name }
+            guard let path = (paths + search).map({ ($0 as NSString).expandingTildeInPath })
                 .first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
             input = interactive ? Pipe() : nil
             // A CLI exiting before a write must not deliver SIGPIPE to ReTerm.

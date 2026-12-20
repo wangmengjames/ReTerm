@@ -1,12 +1,33 @@
 import AppKit
 import WebKit
 
+// The isolated WebKit integration test supplies an in-memory store and a local
+// HTTP server. The shipped application only permits HTTPS and its own store.
+#if !CURSOR_WEBKIT_TEST
+private enum CursorBrowser {
+    static let defaults = UserDefaults.standard
+    static let store = WKWebsiteDataStore.default()
+    static let origin = URL(string: "https://cursor.com")!
+
+    static func configuration() -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        return config
+    }
+
+    static func present(_ window: NSWindow) {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+#endif
+
 /// Only WebKit handles sign-in. The dashboard is never scripted or inspected.
 /// The second view can load just the usage JSON, with page scripts disabled.
 final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
     static let shared = CursorUsage()
     private let optIn = "cursorUsageConnected"
-    private let summary = URL(string: "https://cursor.com/api/usage-summary")!
+    private let summary = CursorBrowser.origin.appendingPathComponent("api/usage-summary")
     private var window: NSWindow?
     private var dashboard: WKWebView?
     private var hint: NSTextField?
@@ -14,14 +35,13 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var callbacks: [(Data?) -> Void] = []
     private var clearing = false
 
-    var connected: Bool { UserDefaults.standard.bool(forKey: optIn) }
+    var connected: Bool { CursorBrowser.defaults.bool(forKey: optIn) }
 
     func connect(_ completion: @escaping (Data?) -> Void) {
         guard !clearing else { completion(nil); return }
         callbacks.append(completion)
         if let window {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            CursorBrowser.present(window)
             return
         }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
@@ -37,8 +57,7 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
         label.frame = NSRect(x: 16, y: 646, width: 735, height: 20)
         label.autoresizingMask = [.width, .minYMargin]
         label.lineBreakMode = .byTruncatingTail
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        let config = CursorBrowser.configuration()
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 920, height: 634), configuration: config)
         view.autoresizingMask = [.width, .height]
         view.navigationDelegate = self
@@ -49,9 +68,8 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
         dashboard = view
         hint = label
         w.center()
-        NSApp.activate(ignoringOtherApps: true)
-        w.makeKeyAndOrderFront(nil)
-        view.load(URLRequest(url: URL(string: "https://cursor.com/dashboard/spending")!))
+        CursorBrowser.present(w)
+        view.load(URLRequest(url: CursorBrowser.origin.appendingPathComponent("dashboard/spending")))
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self, weak w] in
             if let w, self?.window === w { self?.finish(nil) }
         }
@@ -63,16 +81,19 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
         check()
     }
 
+    func cancelSignIn() {
+        if window != nil { finish(nil) }
+    }
+
     func disconnect() {
-        UserDefaults.standard.removeObject(forKey: optIn)
+        CursorBrowser.defaults.removeObject(forKey: optIn)
         finish(nil)
     }
 
     @objc private func check() {
         guard probe == nil, window != nil || connected, !clearing else { return }
         hint?.stringValue = L("Checking Cursor usage…", "正在检查 Cursor 用量…")
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        let config = CursorBrowser.configuration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
@@ -89,7 +110,7 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
         if webView === dashboard {
             // Some login flows use blank child frames. Keep the visible page on HTTPS.
             let blankFrame = action.targetFrame?.isMainFrame == false && url?.absoluteString == "about:blank"
-            decisionHandler(url?.scheme == "https" || blankFrame ? .allow : .cancel)
+            decisionHandler(url?.scheme == CursorBrowser.origin.scheme || blankFrame ? .allow : .cancel)
             return
         }
         let allow = webView === probe && action.targetFrame?.isMainFrame == true && url == summary
@@ -116,7 +137,7 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === dashboard {
-            if webView.url?.host == "cursor.com", webView.url?.path.hasPrefix("/dashboard") == true { check() }
+            if webView.url?.host == CursorBrowser.origin.host, webView.url?.path.hasPrefix("/dashboard") == true { check() }
             return
         }
         guard webView === probe, webView.url == summary else { return }
@@ -167,10 +188,10 @@ final class CursorUsage: NSObject, NSWindowDelegate, WKNavigationDelegate {
         window?.close()
         window = nil
         hint = nil
-        if data != nil { UserDefaults.standard.set(true, forKey: optIn) }
+        if data != nil { CursorBrowser.defaults.set(true, forKey: optIn) }
         if !connected && !clearing {
             clearing = true
-            WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+            CursorBrowser.store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
                                                     modifiedSince: .distantPast) { self.clearing = false }
         }
         let pending = callbacks
